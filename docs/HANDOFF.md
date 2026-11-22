@@ -242,7 +242,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | 文件 | 职责 |
 | --- | --- |
 | `layouts/AuthenticatedLayout.vue` | 深色可折叠侧栏、顶部栏、面包屑、标签页、主题色、移动端底部导航、导航项按角色生成 |
-| `layouts/GuestLayout.vue` | 登录/注册页布局 |
+| `layouts/GuestLayout.vue` | 登录/注册页布局；移动端全屏介绍层仅在登录页（`mobileIntro`）渲染，注册页直接展示表单 |
 | `app.js` | Inertia 应用启动、全局错误处理 |
 | `components/ui/*` | Card、Button、Badge、Modal、ConfirmDialog、Tabs、Toggle、Pagination、PeriodSelect、EvidenceGallery（含图片缩放）、UserPicker、StudentRecordsModal 等 |
 | `components/ScoreSummary.vue` | 总分/加分/扣分/基础分汇总卡 |

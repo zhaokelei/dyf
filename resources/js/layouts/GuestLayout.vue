@@ -38,7 +38,7 @@ const introOpen = computed(() => props.mobileIntro && introVisible.value && !int
 <template>
     <div class="flex min-h-screen min-h-dvh flex-col lg:flex-row">
         <div
-            v-if="introVisible"
+            v-if="props.mobileIntro && introVisible"
             :class="[
                 'intro-panel fixed inset-0 z-40 flex min-h-dvh flex-col overflow-y-auto overflow-x-hidden bg-slate-900 px-6 pb-6 pt-8 text-white lg:hidden',
                 introLeaving ? 'intro-panel-leave' : '',
