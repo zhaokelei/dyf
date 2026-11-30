@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { CheckCircle2, ClipboardCheck, Download, Eye, MinusCircle, PlusCircle, Search, ShieldAlert, Trash2, Trophy, XCircle } from 'lucide-vue-next';
+import { ArrowUpDown, CheckCircle2, ClipboardCheck, Download, Eye, MinusCircle, PlusCircle, Search, ShieldAlert, Trash2, Trophy, XCircle } from 'lucide-vue-next';
 import AuthenticatedLayout from '@/layouts/AuthenticatedLayout.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import Card from '@/components/ui/Card.vue';
@@ -15,6 +15,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import EvidenceGallery from '@/components/ui/EvidenceGallery.vue';
 import Field from '@/components/ui/Field.vue';
 import UserMultiPicker from '@/components/ui/UserMultiPicker.vue';
+import SortToggle from '@/components/ui/SortToggle.vue';
 import StudentRecordsModal from '@/components/ui/StudentRecordsModal.vue';
 import Button from '@/components/ui/Button.vue';
 import { formatDate, groupScoreRange, signedScore } from '@/lib/format';
@@ -137,6 +138,16 @@ const deductionStudents = computed(() => (props.deduction?.students ?? []).filte
 const deductionCategory = computed(() => (props.deduction?.categories ?? []).find((item) => item.id === deductionForm.category_id));
 
 const groupShowBase = computed(() => (isOfficer.value ? '/officer/review/groups' : '/admin/review/groups'));
+const sortDirection = computed(() => (props.filters.sort === 'asc' ? 'asc' : 'desc'));
+
+function toggleSort() {
+    router.get(reviewBase.value, {
+        ...props.filters,
+        tab: tab.value,
+        per_page: pageSize.value,
+        sort: sortDirection.value === 'desc' ? 'asc' : 'desc',
+    }, { preserveState: true, preserveScroll: true });
+}
 
 const tabs = computed(() => (isOfficer.value
     ? [
@@ -202,6 +213,7 @@ function changeFilter(event) {
     const data = Object.fromEntries(new FormData(form).entries());
     data.tab = tab.value;
     data.per_page = pageSize.value;
+    data.sort = sortDirection.value;
     router.get(reviewBase.value, data, { preserveState: true, preserveScroll: true });
 }
 
@@ -553,10 +565,6 @@ function submitBulk() {
                     <option value="">全部类别</option>
                     <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                 </select>
-                <select name="sort" class="input !w-auto min-w-[160px]" :value="filters.sort ?? 'desc'">
-                    <option value="desc">活动日期：最新优先</option>
-                    <option value="asc">活动日期：最早优先</option>
-                </select>
                 <select v-if="classes.length" name="class_id" class="input !w-auto min-w-[150px]" :value="filters.class_id ?? ''">
                     <option value="">全部班级</option>
                     <option v-for="item in classes" :key="item.id" :value="item.id">
@@ -568,6 +576,10 @@ function submitBulk() {
                     <input name="search" :value="filters.search ?? ''" placeholder="姓名或学号" class="input !w-40 !pl-9" />
                 </div>
                 <button type="submit" class="btn-secondary">筛选</button>
+                <button type="button" class="btn-secondary md:hidden" @click="toggleSort">
+                    <ArrowUpDown class="h-4 w-4" />
+                    {{ sortDirection === 'desc' ? '日期最新优先' : '日期最早优先' }}
+                </button>
                 <Link :href="reviewBase" class="btn-ghost">重置</Link>
             </form>
 
@@ -608,7 +620,7 @@ function submitBulk() {
                                 <Badge :status="item.status" />
                             </div>
                             <p class="text-xs text-slate-400">{{ item.user?.student_id }} · {{ item.user?.class_name }} · {{ item.semester?.name }}</p>
-                            <p class="text-xs text-slate-400">活动日期 {{ formatDate(item.applied_on) }}</p>
+                            <p class="text-xs text-slate-400">活动日期 {{ formatDate(item.applied_on) }} · 提交 {{ formatDate(item.created_at, true) }}</p>
                             <p class="mt-1 text-sm text-slate-600">
                                 {{ item.category?.name }}
                                 <span class="font-semibold text-slate-800">{{ signedScore(displayScore(item)) }} 分</span>
@@ -647,7 +659,12 @@ function submitBulk() {
                                 <th class="hidden lg:table-cell">活动 / 说明</th>
                                 <th class="hidden sm:table-cell">学期</th>
                                 <th>状态</th>
-                                <th class="hidden xl:table-cell">活动日期</th>
+                                <th class="hidden xl:table-cell">
+                                    <span class="inline-flex items-center">
+                                        活动日期
+                                        <SortToggle :model-value="sortDirection" @toggle="toggleSort" />
+                                    </span>
+                                </th>
                                 <th class="text-right">操作</th>
                             </tr>
                         </thead>
@@ -693,7 +710,7 @@ function submitBulk() {
                                 <td><Badge :status="item.status" /></td>
                                 <td class="hidden whitespace-nowrap text-slate-400 xl:table-cell">
                                     <p>{{ formatDate(item.applied_on) }}</p>
-                                    <p class="text-[11px] text-slate-300">提交 {{ formatDate(item.created_at) }}</p>
+                                    <p class="text-[11px] text-slate-300">提交 {{ formatDate(item.created_at, true) }}</p>
                                 </td>
                                 <td class="text-right">
                                     <div class="flex items-center justify-end gap-1.5">
@@ -738,6 +755,7 @@ function submitBulk() {
                                 {{ item.teacher?.name }} · {{ item.category?.name }} · {{ item.members_count }} 人 · {{ groupScoreRange(item.score_min, item.score_max) }}
                             </p>
                             <p class="mt-0.5 line-clamp-2 text-xs leading-relaxed text-slate-500">{{ item.description }}</p>
+                            <p class="mt-0.5 text-xs text-slate-400">活动日期 {{ formatDate(item.applied_on || item.created_at) }}</p>
                             <div class="mt-2 flex flex-wrap items-center gap-2">
                                 <Link :href="`${groupShowBase}/${item.id}`" class="btn-secondary !px-3 !py-1.5 text-xs">
                                     <Eye class="h-3.5 w-3.5" />
@@ -770,7 +788,12 @@ function submitBulk() {
                                 <th class="text-right">成员</th>
                                 <th class="text-right">分值</th>
                                 <th>状态</th>
-                                <th class="hidden xl:table-cell">提交时间</th>
+                                <th class="hidden xl:table-cell">
+                                    <span class="inline-flex items-center">
+                                        活动日期
+                                        <SortToggle :model-value="sortDirection" @toggle="toggleSort" />
+                                    </span>
+                                </th>
                                 <th class="text-right">操作</th>
                             </tr>
                         </thead>
@@ -798,7 +821,10 @@ function submitBulk() {
                                 <td class="text-right text-slate-700">{{ item.members_count }} 人</td>
                                 <td class="whitespace-nowrap text-right text-slate-700">{{ groupScoreRange(item.score_min, item.score_max) }}</td>
                                 <td><Badge :status="item.status" /></td>
-                                <td class="hidden whitespace-nowrap text-slate-400 xl:table-cell">{{ formatDate(item.created_at, true) }}</td>
+                                <td class="hidden whitespace-nowrap text-slate-400 xl:table-cell">
+                                    <p>{{ formatDate(item.applied_on || item.created_at) }}</p>
+                                    <p class="text-[11px] text-slate-300">提交 {{ formatDate(item.created_at, true) }}</p>
+                                </td>
                                 <td class="text-right">
                                     <div class="flex items-center justify-end gap-1.5">
                                         <Link :href="`${groupShowBase}/${item.id}`" class="btn-secondary !px-3 !py-1.5 text-xs">
@@ -879,7 +905,12 @@ function submitBulk() {
                                 <th>状态</th>
                                 <th class="hidden lg:table-cell">说明</th>
                                 <th class="hidden xl:table-cell">录入人</th>
-                                <th class="hidden xl:table-cell">上报日期</th>
+                                <th class="hidden xl:table-cell">
+                                    <span class="inline-flex items-center">
+                                        上报日期
+                                        <SortToggle :model-value="sortDirection" @toggle="toggleSort" />
+                                    </span>
+                                </th>
                                 <th v-if="canManageManual" class="text-right">操作</th>
                             </tr>
                         </thead>

@@ -251,7 +251,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `layouts/AuthenticatedLayout.vue` | 深色可折叠侧栏、顶部栏、面包屑、标签页、主题色、移动端底部导航、导航项按角色生成 |
 | `layouts/GuestLayout.vue` | 登录/注册页布局；移动端全屏介绍层仅在登录页（`mobileIntro`）渲染，注册页直接展示表单 |
 | `app.js` | Inertia 应用启动、全局错误处理 |
-| `components/ui/*` | Card、Button、Badge、Modal、ConfirmDialog、Tabs、Toggle、Pagination、PeriodSelect、EvidenceGallery（含图片缩放）、UserPicker、UserMultiPicker（批量选人）、StudentRecordsModal 等 |
+| `components/ui/*` | Card、Button、Badge、Modal、ConfirmDialog、Tabs、Toggle、Pagination、PeriodSelect、EvidenceGallery（含图片缩放）、UserPicker、UserMultiPicker（批量选人）、SortToggle（表头日期排序）、StudentRecordsModal 等 |
 | `components/ScoreSummary.vue` | 总分/加分/扣分/基础分汇总卡 |
 | `lib/format.js` | 日期、分值、来源标签 |
 | `lib/evidence.js` | 证明材料 URL 与预览 |
@@ -681,9 +681,11 @@ users n─n (college, major, grade)（grade_admin_user）
 ### 7.15 本次需求 4：审核列表活动日期排序
 
 - `ReviewController::index` 读取 `sort=asc|desc`（默认 desc），个人申请用
-  `orderByRaw("COALESCE(applied_on, DATE(created_at)) {$sort}")`，集体申请同样按成员申请日期排序；仅拼接受控枚举值。
-- `props` 透传 `filters.sort`；前端四个审核列表共用下拉：“活动日期：最新优先 / 最早优先”。
-- 排序在班级/状态/学期/类别/姓名筛选之后生效。
+  `orderByRaw("COALESCE(applied_on, DATE(created_at)) {$sort}")`，集体申请同样按 `COALESCE(applied_on, DATE(created_at))` 排序，手工录入按 `applied_on` 排序；仅拼接受控枚举值。
+- 排序入口不在筛选区，改为列表表头的 `SortToggle`（上下箭头）：个人/集体表头“活动日期”、手工“上报日期”，点击在最新/最早间切换；`toggleSort()` 用 `{ ...props.filters, tab, per_page, sort }` 发请求，因此筛选后排序仍生效且条件不丢失。
+- 筛选表单提交时补 `data.sort = sortDirection`，避免筛选取值把排序重置为默认。
+- 手机端表头隐藏，筛选区提供 `md:hidden` 的“日期最新优先/日期最早优先”按钮。
+- 集体申请列表原“提交时间”列统一改为“活动日期”（`applied_on`，缺失时回退 `created_at`），个人与集体日期列均显示“活动日期 + 提交时间（到分钟）”。
 
 ### 7.16 安装器
 
@@ -902,6 +904,7 @@ runtime/php/php.exe vendor/bin/pint
 - `resources/js/pages/Review/Index.vue`（批量扣分、改类别/名称、日期排序）
 - `resources/js/pages/Review/GroupShow.vue`（活动申请只读提示）
 - `resources/js/components/ui/UserMultiPicker.vue`（新增：批量选人）
+- `resources/js/components/ui/SortToggle.vue`（新增：表头日期排序箭头）
 - `resources/js/layouts/AuthenticatedLayout.vue`（辅导员“发布活动”菜单）
 
 测试与文档：
