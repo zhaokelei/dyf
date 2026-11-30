@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\AppealController;
 use App\Http\Controllers\ApplicationController;
@@ -84,6 +85,12 @@ Route::middleware('auth')->group(function () {
             Route::delete('/applications/{application}', [ReviewController::class, 'destroyPersonal'])->name('officer.review.destroy');
             Route::post('/deductions', [ScoreController::class, 'storeDeduction'])->name('officer.deductions.store');
         });
+    });
+
+    Route::middleware('role:class_admin')->prefix('admin')->group(function () {
+        Route::get('/activities', [ActivityController::class, 'index'])->name('activities.index');
+        Route::post('/activities', [ActivityController::class, 'store'])->name('activities.store');
+        Route::post('/activities/{activity}/toggle', [ActivityController::class, 'toggle'])->name('activities.toggle');
     });
 
     Route::middleware('role:teacher')->prefix('teacher')->group(function () {

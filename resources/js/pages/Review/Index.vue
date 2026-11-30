@@ -14,7 +14,7 @@ import Modal from '@/components/ui/Modal.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import EvidenceGallery from '@/components/ui/EvidenceGallery.vue';
 import Field from '@/components/ui/Field.vue';
-import UserPicker from '@/components/ui/UserPicker.vue';
+import UserMultiPicker from '@/components/ui/UserMultiPicker.vue';
 import StudentRecordsModal from '@/components/ui/StudentRecordsModal.vue';
 import Button from '@/components/ui/Button.vue';
 import { formatDate, groupScoreRange, signedScore } from '@/lib/format';
@@ -56,10 +56,14 @@ const reviewTarget = ref(null);
 const reviewForm = useForm({
     final_score: '',
     review_comment: '',
+    category_id: '',
+    activity_name: '',
 });
 const editForm = useForm({
     final_score: '',
     review_comment: '',
+    category_id: '',
+    activity_name: '',
 });
 const bulkOpen = ref(false);
 const bulkAction = ref('approve');
@@ -67,7 +71,7 @@ const bulkComment = ref('');
 const bulkProcessing = ref(false);
 const deductionOpen = ref(false);
 const deductionForm = useForm({
-    student_id: '',
+    student_ids: [],
     category_id: '',
     score: '',
     applied_on: todayString,
@@ -101,7 +105,14 @@ function openStudentRecords(student) {
         class_name: student.class_name,
     };
 }
-const reviewIsVolunteer = computed(() => reviewTarget.value?.category?.code === 'volunteer');
+const reviewSelectedCategory = computed(
+    () => props.categories.find((item) => String(item.id) === String(reviewForm.category_id)) ?? reviewTarget.value?.category,
+);
+const editSelectedCategory = computed(
+    () => props.categories.find((item) => String(item.id) === String(editForm.category_id)) ?? reviewTarget.value?.category,
+);
+const reviewIsVolunteer = computed(() => reviewSelectedCategory.value?.code === 'volunteer');
+const editIsVolunteer = computed(() => editSelectedCategory.value?.code === 'volunteer');
 const canReviewPersonal = computed(
     () => !!permissions.value.can_review || !!permissions.value.is_class_officer,
 );
@@ -120,7 +131,9 @@ const boardRows = computed(() => {
     return top;
 });
 const boardClass = computed(() => (props.leaderboard?.classes ?? []).find((item) => item.id === props.leaderboard?.class_id));
-const deductionStudent = computed(() => (props.deduction?.students ?? []).find((item) => item.id === deductionForm.student_id));
+const deductionStudents = computed(() => (props.deduction?.students ?? []).filter(
+    (item) => deductionForm.student_ids.some((id) => String(id) === String(item.id)),
+));
 const deductionCategory = computed(() => (props.deduction?.categories ?? []).find((item) => item.id === deductionForm.category_id));
 
 const groupShowBase = computed(() => (isOfficer.value ? '/officer/review/groups' : '/admin/review/groups'));
@@ -151,8 +164,11 @@ const currentPaginator = computed(() => {
 
     return tab.value === 'personal' ? props.personal : props.groups;
 });
+const selectableRows = computed(() => (tab.value === 'personal'
+    ? currentRows.value.filter((row) => row.can_review !== false)
+    : currentRows.value));
 const allSelected = computed(
-    () => currentRows.value.length > 0 && currentRows.value.every((row) => selected.value.includes(row.id)),
+    () => selectableRows.value.length > 0 && selectableRows.value.every((row) => selected.value.includes(row.id)),
 );
 
 watch(tab, () => {
@@ -163,8 +179,16 @@ function toggleAll() {
     if (allSelected.value) {
         selected.value = [];
     } else {
-        selected.value = currentRows.value.map((row) => row.id);
+        selected.value = selectableRows.value.map((row) => row.id);
     }
+}
+
+function canReviewRow(item) {
+    return item.can_review !== false;
+}
+
+function canModifyRow(item) {
+    return props.canModifyApproved && item.can_review !== false;
 }
 
 function toggleRow(id) {
@@ -194,9 +218,13 @@ function openReview(item) {
     reviewTarget.value = item;
     reviewForm.final_score = item.category?.code === 'volunteer' ? 0 : (item.final_score ?? item.score);
     reviewForm.review_comment = '';
+    reviewForm.category_id = item.category_id ?? item.category?.id ?? '';
+    reviewForm.activity_name = item.activity_name ?? '';
     reviewForm.clearErrors();
     editForm.final_score = item.category?.code === 'volunteer' ? 0 : (item.final_score ?? item.score);
     editForm.review_comment = item.review_comment ?? '';
+    editForm.category_id = item.category_id ?? item.category?.id ?? '';
+    editForm.activity_name = item.activity_name ?? '';
     editForm.clearErrors();
 }
 
@@ -525,6 +553,10 @@ function submitBulk() {
                     <option value="">全部类别</option>
                     <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                 </select>
+                <select name="sort" class="input !w-auto min-w-[160px]" :value="filters.sort ?? 'desc'">
+                    <option value="desc">活动日期：最新优先</option>
+                    <option value="asc">活动日期：最早优先</option>
+                </select>
                 <select v-if="classes.length" name="class_id" class="input !w-auto min-w-[150px]" :value="filters.class_id ?? ''">
                     <option value="">全部班级</option>
                     <option v-for="item in classes" :key="item.id" :value="item.id">
@@ -559,7 +591,8 @@ function submitBulk() {
                         <input
                             type="checkbox"
                             :checked="selected.includes(item.id)"
-                            class="mt-1 h-4 w-4 rounded border-slate-300 text-brand-600"
+                            :disabled="item.can_review === false"
+                            class="mt-1 h-4 w-4 rounded border-slate-300 text-brand-600 disabled:opacity-40"
                             @change="toggleRow(item.id)"
                         />
                         <div class="min-w-0 flex-1">
@@ -585,7 +618,7 @@ function submitBulk() {
                             <div class="mt-2 flex flex-wrap items-center gap-2">
                                 <button type="button" class="btn-secondary !px-3 !py-1.5 text-xs" @click="openReview(item)">
                                     <Eye class="h-3.5 w-3.5" />
-                                    {{ item.status === 'pending' && canReviewPersonal ? '审核' : '查看' }}
+                                    {{ item.status === 'pending' && canReviewRow(item) ? '审核' : '查看' }}
                                 </button>
                                 <button
                                     v-if="canDeleteRow(item)"
@@ -624,7 +657,8 @@ function submitBulk() {
                                     <input
                                         type="checkbox"
                                         :checked="selected.includes(item.id)"
-                                        class="h-4 w-4 rounded border-slate-300 text-brand-600"
+                                        :disabled="item.can_review === false"
+                                        class="h-4 w-4 rounded border-slate-300 text-brand-600 disabled:opacity-40"
                                         @change="toggleRow(item.id)"
                                     />
                                 </td>
@@ -665,7 +699,7 @@ function submitBulk() {
                                     <div class="flex items-center justify-end gap-1.5">
                                         <button type="button" class="btn-secondary !px-3 !py-1.5 text-xs" @click="openReview(item)">
                                             <Eye class="h-3.5 w-3.5" />
-                                            {{ item.status === 'pending' && canReviewPersonal ? '审核' : '查看' }}
+                                            {{ item.status === 'pending' && canReviewRow(item) ? '审核' : '查看' }}
                                         </button>
                                         <button
                                             v-if="canDeleteRow(item)"
@@ -950,41 +984,72 @@ function submitBulk() {
                 </div>
 
                 <template v-if="reviewTarget.status === 'pending'">
-                    <Field v-if="!reviewIsVolunteer" label="核定分值" :error="reviewForm.errors.final_score" required hint="可与学生申请分值不同，支持 0.5 分">
-                        <input v-model="reviewForm.final_score" type="number" min="0.5" step="0.5" inputmode="decimal" class="input" />
-                    </Field>
-                    <div v-else class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-700">
-                        志愿服务申请本次计 0 分。本学期累计通过 4 次后，系统将自动为该学生加 6 分；达到 4 次上限后不可再通过新的志愿服务申请。
-                    </div>
-                    <Field label="审核意见" :error="reviewForm.errors.review_comment" hint="可选，驳回原因可以留空">
-                        <textarea v-model="reviewForm.review_comment" rows="3" class="input resize-none" placeholder="填写审核说明或驳回原因（可留空）" />
-                    </Field>
+                    <template v-if="canReviewRow(reviewTarget)">
+                        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <Field label="活动类别" :error="reviewForm.errors.category_id" required hint="审核时可调整归类，如校级改院级">
+                                <select v-model="reviewForm.category_id" class="input">
+                                    <option value="">请选择类别</option>
+                                    <option v-for="category in categories" :key="category.id" :value="category.id">
+                                        {{ category.name }}
+                                    </option>
+                                </select>
+                            </Field>
+                            <Field label="活动名称" :error="reviewForm.errors.activity_name" required hint="可直接修改学生填写的名称">
+                                <input v-model="reviewForm.activity_name" type="text" maxlength="200" class="input" placeholder="活动名称" />
+                            </Field>
+                        </div>
+                        <Field v-if="!reviewIsVolunteer" label="核定分值" :error="reviewForm.errors.final_score" required hint="可与学生申请分值不同，支持 0.5 分">
+                            <input v-model="reviewForm.final_score" type="number" min="0.5" step="0.5" inputmode="decimal" class="input" />
+                        </Field>
+                        <div v-else class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-700">
+                            志愿服务申请本次计 0 分。本学期累计通过 4 次后，系统将自动为该学生加 6 分；达到 4 次上限后不可再通过新的志愿服务申请。
+                        </div>
+                        <Field label="审核意见" :error="reviewForm.errors.review_comment" hint="可选，驳回原因可以留空">
+                            <textarea v-model="reviewForm.review_comment" rows="3" class="input resize-none" placeholder="填写审核说明或驳回原因（可留空）" />
+                        </Field>
 
-                    <div class="flex justify-end gap-2 pt-1">
-                        <Button variant="danger" :loading="reviewForm.processing" @click="reject">
-                            <XCircle class="h-4 w-4" />
-                            驳回
-                        </Button>
-                        <Button :loading="reviewForm.processing" @click="approve">
-                            <CheckCircle2 class="h-4 w-4" />
-                            通过并计分
-                        </Button>
+                        <div class="flex justify-end gap-2 pt-1">
+                            <Button variant="danger" :loading="reviewForm.processing" @click="reject">
+                                <XCircle class="h-4 w-4" />
+                                驳回
+                            </Button>
+                            <Button :loading="reviewForm.processing" @click="approve">
+                                <CheckCircle2 class="h-4 w-4" />
+                                通过并计分
+                            </Button>
+                        </div>
+                    </template>
+                    <div v-else class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-700">
+                        该申请来自辅导员发布的活动，只能由发布该活动的辅导员审核。
                     </div>
                 </template>
 
                 <template v-else-if="reviewTarget.status === 'approved'">
-                    <div v-if="canModifyApproved" class="rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-3.5">
-                        <p class="text-sm font-semibold text-slate-800">修改核定分值</p>
+                    <div v-if="canModifyRow(reviewTarget)" class="rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-3.5">
+                        <p class="text-sm font-semibold text-slate-800">修改核定信息</p>
                         <p class="mt-0.5 text-xs leading-relaxed text-slate-500">
-                            修改后学生已生成的分值会同步更新，审核状态与通过时间保持不变。
+                            可调整活动类别、名称与分值，修改后学生已生成的记录会同步更新，审核状态与通过时间保持不变。
                         </p>
-                        <div v-if="!reviewIsVolunteer" class="mt-3">
+                        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <Field label="活动类别" :error="editForm.errors.category_id" required hint="如校级改院级">
+                                <select v-model="editForm.category_id" class="input">
+                                    <option value="">请选择类别</option>
+                                    <option v-for="category in categories" :key="category.id" :value="category.id">
+                                        {{ category.name }}
+                                    </option>
+                                </select>
+                            </Field>
+                            <Field label="活动名称" :error="editForm.errors.activity_name" required hint="同步到成绩记录">
+                                <input v-model="editForm.activity_name" type="text" maxlength="200" class="input" placeholder="活动名称" />
+                            </Field>
+                        </div>
+                        <div v-if="!editIsVolunteer" class="mt-3">
                             <Field label="核定分值" :error="editForm.errors.final_score" required hint="支持 0.5 分">
                                 <input v-model="editForm.final_score" type="number" min="0.5" step="0.5" inputmode="decimal" class="input" />
                             </Field>
                         </div>
                         <div v-else class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700">
-                            志愿服务申请按规则计 0 分，仅可修改审核意见。
+                            志愿服务申请按规则计 0 分，仅可修改活动信息与审核意见。
                         </div>
                         <Field class="mt-3" label="审核意见" :error="editForm.errors.review_comment" hint="可选">
                             <textarea v-model="editForm.review_comment" rows="2" maxlength="1000" class="input resize-none" placeholder="填写修改说明（可留空）" />
@@ -995,7 +1060,7 @@ function submitBulk() {
                         </Button>
                     </div>
 
-                    <div v-if="canReviewPersonal" class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3" :class="canModifyApproved ? 'mt-3' : ''">
+                    <div v-if="canReviewRow(reviewTarget)" class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3" :class="canModifyRow(reviewTarget) ? 'mt-3' : ''">
                         <p class="text-xs leading-relaxed text-rose-700">
                             取消通过后，该申请已生成的分值会立即扣回，申请退回待审核状态，可重新审核。
                         </p>
@@ -1032,11 +1097,11 @@ function submitBulk() {
             @update:open="deductionOpen = false"
         >
             <div v-if="deductionOpen" class="space-y-4">
-                <Field label="学生" :error="deductionForm.errors.student_id" required>
-                    <UserPicker
-                        v-model="deductionForm.student_id"
+                <Field label="学生" :error="deductionForm.errors.student_ids" required hint="支持批量选择，同一原因可一次为多名学生扣分">
+                    <UserMultiPicker
+                        v-model="deductionForm.student_ids"
                         :users="deduction.students ?? []"
-                        placeholder="搜索姓名或学号"
+                        placeholder="搜索姓名或学号，可多选"
                     />
                 </Field>
                 <Field label="扣分类别" :error="deductionForm.errors.category_id" required>
@@ -1072,17 +1137,20 @@ function submitBulk() {
 
                 <div class="rounded-xl bg-rose-50 px-4 py-3 text-xs leading-relaxed text-rose-700">
                     将从
-                    <strong>{{ deductionStudent?.name ?? '所选学生' }}</strong>
-                    当前学期德育分中扣减
+                    <strong>{{ deductionStudents.length ? `${deductionStudents.length} 名学生` : '所选学生' }}</strong>
+                    当前学期德育分中每人扣减
                     <strong>{{ deductionForm.score || 0 }} 分</strong>
                     <span v-if="deductionCategory">（{{ deductionCategory.name }}）</span>。
+                    <span v-if="deductionStudents.length" class="mt-1 block text-rose-600/90">
+                        {{ deductionStudents.slice(0, 6).map((student) => student.name).join('、') }}{{ deductionStudents.length > 6 ? ' 等' : '' }}
+                    </span>
                 </div>
 
                 <div class="flex justify-end gap-2 pt-1">
                     <Button variant="secondary" @click="deductionOpen = false">取消</Button>
-                    <Button variant="danger" :loading="deductionForm.processing" :disabled="!deductionForm.student_id || !deductionForm.category_id" @click="submitDeduction">
+                    <Button variant="danger" :loading="deductionForm.processing" :disabled="!deductionForm.student_ids.length || !deductionForm.category_id" @click="submitDeduction">
                         <MinusCircle class="h-4 w-4" />
-                        确认扣分
+                        确认扣分{{ deductionForm.student_ids.length > 1 ? `（${deductionForm.student_ids.length} 人）` : '' }}
                     </Button>
                 </div>
             </div>

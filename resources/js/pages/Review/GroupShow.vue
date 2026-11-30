@@ -26,6 +26,7 @@ const props = defineProps({
     application: { type: Object, required: true },
     officerMode: { type: Boolean, default: false },
     canDelete: { type: Boolean, default: false },
+    categories: { type: Array, default: () => [] },
 });
 
 const deleteOpen = ref(false);
@@ -33,6 +34,8 @@ const deleting = ref(false);
 
 const form = useForm({
     review_comment: '',
+    category_id: props.application.category_id ?? props.application.category?.id ?? '',
+    title: props.application.title ?? '',
 });
 
 const scores = reactive({});
@@ -78,6 +81,8 @@ function approve() {
     router.put(`/admin/group-applications/${props.application.id}/approve`, {
         final_scores: { ...scores },
         review_comment: form.review_comment,
+        category_id: form.category_id,
+        title: form.title,
     }, {
         preserveScroll: true,
         onFinish: () => { processing.value = false; },
@@ -206,7 +211,20 @@ function submitDelete() {
             </Card>
 
             <Card v-if="isPending && canReviewGroups" title="审核操作" description="通过后为每位成员生成成绩">
-                <Field label="审核意见" :error="form.errors.review_comment" hint="可选，驳回原因可以留空">
+                <div class="space-y-3">
+                    <Field label="活动类别" :error="form.errors.category_id" required hint="可在审核时调整归类，如校级改院级">
+                        <select v-model="form.category_id" class="input">
+                            <option value="">请选择类别</option>
+                            <option v-for="category in categories" :key="category.id" :value="category.id">
+                                {{ category.name }}
+                            </option>
+                        </select>
+                    </Field>
+                    <Field label="活动名称" :error="form.errors.title" required hint="可直接修改教师提交的名称">
+                        <input v-model="form.title" type="text" maxlength="200" class="input" placeholder="活动名称" />
+                    </Field>
+                </div>
+                <Field class="mt-3" label="审核意见" :error="form.errors.review_comment" hint="可选，驳回原因可以留空">
                     <textarea v-model="form.review_comment" rows="4" class="input resize-none" placeholder="填写审核说明或驳回原因（可留空）" />
                 </Field>
 

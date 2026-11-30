@@ -341,11 +341,14 @@ class ReviewActionsAndStudentGroupsTest extends TestCase
 
         $this->actingAs($officer)
             ->post('/officer/deductions', $payload + ['student_id' => $officer->id])
-            ->assertForbidden();
+            ->assertSessionHasErrors('student_ids');
 
         $this->actingAs($officer)
             ->post('/officer/deductions', $payload + ['student_id' => $outsider->id])
-            ->assertForbidden();
+            ->assertSessionHasErrors('student_ids');
+
+        $this->assertDatabaseMissing('score_records', ['user_id' => $officer->id]);
+        $this->assertDatabaseMissing('score_records', ['user_id' => $outsider->id]);
     }
 
     public function test_class_admin_deduction_is_limited_to_assigned_classes(): void
@@ -375,7 +378,9 @@ class ReviewActionsAndStudentGroupsTest extends TestCase
 
         $this->actingAs($counselor)
             ->post('/admin/deductions', $payload + ['student_id' => $outsider->id])
-            ->assertForbidden();
+            ->assertSessionHasErrors('student_ids');
+
+        $this->assertDatabaseMissing('score_records', ['user_id' => $outsider->id]);
     }
 
     public function test_student_can_submit_group_application_with_classmates(): void

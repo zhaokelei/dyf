@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Activity;
 use App\Models\GroupApplicationMember;
 use App\Models\ScoreApplication;
 use App\Models\ScoreApplicationEvidence;
@@ -84,6 +85,7 @@ class ApplicationController extends Controller
     public function create(Request $request): Response
     {
         $semester = Semester::current();
+        $user = $request->user();
 
         return Inertia::render('Applications/Create', [
             'categories' => ScoreCategory::query()
@@ -91,10 +93,50 @@ class ApplicationController extends Controller
                 ->orderBy('sort_order')
                 ->orderBy('id')
                 ->get(['id', 'name', 'code', 'type', 'description', 'default_score', 'max_score']),
+            'activities' => $semester ? $this->studentActivities($user, $semester) : [],
             'currentSemester' => $semester?->only(['id', 'name', 'academic_year', 'term']),
+            'selectedActivity' => $request->integer('activity') ?: null,
             'selectedCategory' => $request->integer('category') ?: null,
-            'volunteer' => VolunteerRule::progress($request->user()->id, $semester?->id ?? 0),
+            'volunteer' => VolunteerRule::progress($user->id, $semester?->id ?? 0),
         ]);
+    }
+
+    private function studentActivities(User $user, Semester $semester): array
+    {
+        if (! $user->isStudent() || ! $user->class_id) {
+            return [];
+        }
+
+        return Activity::query()
+            ->where('semester_id', $semester->id)
+            ->accepting()
+            ->with(['category:id,name,type', 'teacher:id,name,role'])
+            ->whereDoesntHave('applications', fn ($query) => $query->where('user_id', $user->id))
+            ->orderByDesc('applied_on')
+            ->orderByDesc('id')
+            ->get()
+            ->filter(fn (Activity $activity) => $this->canStudentApplyActivity($user, $activity))
+            ->map(fn (Activity $activity) => [
+                'id' => $activity->id,
+                'title' => $activity->title,
+                'description' => $activity->description,
+                'score' => $activity->score,
+                'applied_on' => $activity->applied_on?->toDateString(),
+                'deadline' => $activity->deadline?->toDateString(),
+                'category_id' => $activity->category_id,
+                'category_name' => $activity->category?->name,
+                'teacher_name' => $activity->teacher?->name,
+            ])
+            ->values()
+            ->all();
+    }
+
+    private function canStudentApplyActivity(User $user, Activity $activity): bool
+    {
+        $classIds = $this->access->classIds($activity->teacher);
+
+        return $classIds !== null
+            && in_array((int) $user->class_id, array_map('intval', $classIds), true);
     }
 
     public function store(Request $request): RedirectResponse
@@ -107,21 +149,74 @@ class ApplicationController extends Controller
             ]);
         }
 
-        $request->validate([
-            'category_id' => ['required', 'integer'],
-        ], [], [
-            'category_id' => '类别',
-        ]);
+        $activityId = $request->integer('activity_id') ?: null;
+        $activity = null;
 
-        $category = ScoreCategory::query()
-            ->whereKey($request->integer('category_id'))
-            ->where('is_active', true)
-            ->first();
+        if ($activityId) {
+            $activity = Activity::query()->with('category')->find($activityId);
 
-        if (! $category) {
-            throw ValidationException::withMessages([
-                'category_id' => '所选类别不可用，请刷新页面后重试。',
+            if (! $activity) {
+                throw ValidationException::withMessages([
+                    'activity_id' => '所选活动不存在，请刷新页面后重试。',
+                ]);
+            }
+
+            if (! $activity->isOpen()) {
+                throw ValidationException::withMessages([
+                    'activity_id' => '该活动已停止申请或已过截止日期。',
+                ]);
+            }
+
+            if ((int) $activity->semester_id !== (int) $semester->id) {
+                throw ValidationException::withMessages([
+                    'activity_id' => '该活动不属于当前学期，无法申请。',
+                ]);
+            }
+
+            if (! $this->canStudentApplyActivity($request->user(), $activity)) {
+                throw ValidationException::withMessages([
+                    'activity_id' => '该活动不在你的班级范围内，无法申请。',
+                ]);
+            }
+
+            if ($activity->applications()->where('user_id', $request->user()->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'activity_id' => '你已申请过该活动，不能重复申请。',
+                ]);
+            }
+
+            $category = $activity->category;
+
+            if (! $category || ! $category->is_active || $category->isVolunteer() || $category->isDeduct()) {
+                throw ValidationException::withMessages([
+                    'activity_id' => '该活动的类别当前不可用，请联系发布活动的辅导员。',
+                ]);
+            }
+
+            // 活动名称、分值、类别与日期均由辅导员发布时确定，忽略客户端提交值。
+            $request->merge([
+                'category_id' => $activity->category_id,
+                'activity_name' => $activity->title,
+                'score' => $activity->score,
+                'applied_on' => $activity->applied_on?->toDateString(),
             ]);
+        } else {
+            $request->validate([
+                'category_id' => ['required', 'integer'],
+            ], [], [
+                'category_id' => '类别',
+            ]);
+
+            $category = ScoreCategory::query()
+                ->whereKey($request->integer('category_id'))
+                ->where('is_active', true)
+                ->first();
+
+            if (! $category) {
+                throw ValidationException::withMessages([
+                    'category_id' => '所选类别不可用，请刷新页面后重试。',
+                ]);
+            }
         }
 
         $isVolunteer = $category->isVolunteer();
@@ -158,7 +253,7 @@ class ApplicationController extends Controller
             $data['score'] = 0;
         }
 
-        if ($category->max_score && $data['score'] > $category->max_score) {
+        if (! $activity && $category->max_score && $data['score'] > $category->max_score) {
             throw ValidationException::withMessages([
                 'score' => "该类别单次分值不能超过 {$category->max_score} 分。",
             ]);
@@ -177,7 +272,7 @@ class ApplicationController extends Controller
         $first = $stored[0];
 
         try {
-            $application = DB::transaction(function () use ($request, $category, $isVolunteer, $semester, $data, $stored, $first) {
+            $application = DB::transaction(function () use ($request, $activity, $category, $isVolunteer, $semester, $data, $stored, $first) {
                 if ($isVolunteer) {
                     User::query()->whereKey($request->user()->id)->lockForUpdate()->first();
 
@@ -191,6 +286,7 @@ class ApplicationController extends Controller
                 $application = ScoreApplication::create([
                     'user_id' => $request->user()->id,
                     'category_id' => $category->id,
+                    'activity_id' => $activity?->id,
                     'semester_id' => $semester->id,
                     'activity_name' => $data['activity_name'],
                     'applied_on' => $data['applied_on'],
@@ -215,6 +311,7 @@ class ApplicationController extends Controller
 
         $this->scores->audit($request->user(), 'submit_application', $application, [
             'score' => $data['score'],
+            'activity_id' => $activity?->id,
         ]);
 
         return redirect()
@@ -228,6 +325,7 @@ class ApplicationController extends Controller
 
         $application->load([
             'category:id,name,type,code',
+            'activity:id,title,score,applied_on',
             'semester:id,name',
             'evidences:id,score_application_id,name,sort_order',
         ]);
@@ -258,6 +356,19 @@ class ApplicationController extends Controller
             'evidence' => '证明材料',
             'evidence.*' => '证明材料',
         ]);
+
+        if ($application->activity_id) {
+            $activity = Activity::find($application->activity_id);
+
+            if (! $activity) {
+                throw ValidationException::withMessages([
+                    'activity_id' => '活动信息已失效，请联系发布活动的辅导员。',
+                ]);
+            }
+
+            $data['activity_name'] = $activity->title;
+            $data['applied_on'] = $activity->applied_on?->toDateString();
+        }
 
         $existing = $application->evidences()->get();
         $keepIds = collect($data['keep_evidence'] ?? [])

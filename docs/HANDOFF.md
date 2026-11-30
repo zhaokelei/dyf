@@ -46,6 +46,7 @@
 - 工作台：总分、待审申请、待处理申诉、公告
 - 我的德育分：学期/学年切换、类别汇总、明细、已撤销标记、Excel 导出
 - 个人申请：创建、编辑未通过申请、撤回、删除未通过申请、图片证明 1–3 张
+- 申请辅导员发布的活动：活动卡片选择后类别/名称/分值/日期锁定，只能填写说明与证明
 - 学生集体申请：只能选本班同学，发起人自动加入，1–3 张图片
 - 扣分申诉：填写理由、上传图片、查看处理结果
 - 公告查看（支持“登录后弹窗”公告）
@@ -57,12 +58,17 @@
 **审核端（系统管理员 / 学院管理员 / 辅导员 / 班干部）**
 - 审核中心三个标签：个人申请、集体申请、手工录入
 - 个人申请：通过并计分、驳回（原因可空）、修改核定分值、取消通过并扣回、删除
+- 个人申请审核/改分时可变更活动类别与活动名称，学生成绩记录同步
 - 集体申请：辅导员与学院管理员可审核、逐成员核定分值、取消通过、删除
 - 批量通过/驳回（逐条仍做范围校验）
-- 审核列表按状态、学期、类别、**班级**、姓名/学号筛选
+- 审核列表按状态、学期、类别、**班级**、姓名/学号筛选；支持按**活动日期**正序/倒序
 - 审核页内嵌本班/范围内排行榜并导出（3 个工作表）
 - 扣分申诉审核：通过后自动撤销扣分；驳回需填写原因
-- 扣分录入：按当前管理范围选择学生，支持按姓名/学号搜索
+- 扣分录入：按当前管理范围选择学生，支持按姓名/学号搜索，可**批量选择多人**同时扣分
+- 辅导员发布活动时只能由发布人审核，其他管理角色只读
+
+**辅导员端**
+- 发布活动：名称、类别、分值、活动日期、截止日期、说明；本班学生申请，可停止申请
 
 **管理端**
 - 组织管理：学院、专业、班级、学院管理员、年级/班级辅导员、班干部
@@ -73,12 +79,12 @@
 
 ### 1.4 最近一轮需求（本次移交重点）
 
-1. **辅导员可审核管辖班级的集体申请**
-2. **所有审核列表增加班级筛选**（个人、集体、手工录入、扣分申诉）
-3. **排行榜学生详情**：任何能看排行榜的角色都可点击学生查看其详细德育分记录
-4. **编写本移交文档**
+1. **所有扣分页面支持批量选择学生扣分**（一次 1–300 人，逐人校验权限）
+2. **辅导员可单独发布活动**：名称与分值由辅导员设置，本班学生只能申请、不能填写分值，且只能由发布辅导员审核
+3. **所有审核可修改学生提交的活动归类与活动名称**（如校级改学院级），成绩记录与审计同步
+4. **所有审核筛选增加活动日期正序/倒序**（最新优先、最早优先）
 
-实现细节见第 7 章。
+实现细节见第 7.13–7.16 节。
 
 ---
 
@@ -192,11 +198,12 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `Auth/RegisterController.php` | 学生注册、注册开关 |
 | `Auth/TeacherRegisterController.php` | 教师注册、邀请码校验 |
 | `DashboardController.php` | 工作台数据（按角色与范围） |
-| `ApplicationController.php` | 个人申请 CRUD、撤回、图片证明预览/下载、我的成绩导出 |
+| `ApplicationController.php` | 个人申请 CRUD、撤回、图片证明预览/下载、可申请活动列表、我的成绩导出 |
+| `ActivityController.php` | 辅导员发布/列表/停止活动（仅 `class_admin`） |
 | `GroupApplicationController.php` | 教师/学生集体申请 CRUD、成员导入、证明预览/下载 |
-| `ReviewController.php` | 审核中心列表、个人/集体审核、批量审核、核定分值、删除、审核端排行榜导出、审核页学生明细 JSON |
+| `ReviewController.php` | 审核中心列表（含活动日期排序）、个人/集体审核（可改类别/名称）、批量审核、核定分值、删除、审核端排行榜导出、审核页学生明细 JSON |
 | `AppealController.php` | 学生申诉、管理端申诉列表/审核、证明下载 |
-| `ScoreController.php` | 排行榜、排行榜导出、成绩管理、手工录入、扣分、学生详情 |
+| `ScoreController.php` | 排行榜、排行榜导出、成绩管理、手工录入、扣分（支持批量 student_ids）、学生详情 |
 | `StatisticsController.php` | 数据统计 |
 | `UserController.php` | 用户 CRUD、启禁用、重置密码、导入、模板 |
 | `OrganizationController.php` | 学院/专业/班级、学院管理员、年级/班级辅导员、班干部授权 |
@@ -229,9 +236,9 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 
 ### 3.3 模型
 
-`User`、`College`、`Major`、`SchoolClass`、`GradeAdminScope`、`Semester`、`ScoreCategory`、`ScoreApplication`、`ScoreApplicationEvidence`、`ScoreRecord`、`GroupApplication`、`GroupApplicationMember`、`GroupApplicationEvidence`、`Appeal`、`Announcement`、`AuditLog`、`Setting`。
+`User`、`College`、`Major`、`SchoolClass`、`GradeAdminScope`、`Semester`、`ScoreCategory`、`Activity`、`ScoreApplication`、`ScoreApplicationEvidence`、`ScoreRecord`、`GroupApplication`、`GroupApplicationMember`、`GroupApplicationEvidence`、`Appeal`、`Announcement`、`AuditLog`、`Setting`。
 
-模型主要承担关系定义与少量状态方法（如 `User::isAdmin()`、`GroupApplication::isStudentOrigin()`、`ScoreRecord::isRevoked()`）。
+模型主要承担关系定义与少量状态方法（如 `User::isAdmin()`、`GroupApplication::isStudentOrigin()`、`ScoreRecord::isRevoked()`、`Activity::scopeAccepting()`）。
 
 ---
 
@@ -244,7 +251,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `layouts/AuthenticatedLayout.vue` | 深色可折叠侧栏、顶部栏、面包屑、标签页、主题色、移动端底部导航、导航项按角色生成 |
 | `layouts/GuestLayout.vue` | 登录/注册页布局；移动端全屏介绍层仅在登录页（`mobileIntro`）渲染，注册页直接展示表单 |
 | `app.js` | Inertia 应用启动、全局错误处理 |
-| `components/ui/*` | Card、Button、Badge、Modal、ConfirmDialog、Tabs、Toggle、Pagination、PeriodSelect、EvidenceGallery（含图片缩放）、UserPicker、StudentRecordsModal 等 |
+| `components/ui/*` | Card、Button、Badge、Modal、ConfirmDialog、Tabs、Toggle、Pagination、PeriodSelect、EvidenceGallery（含图片缩放）、UserPicker、UserMultiPicker（批量选人）、StudentRecordsModal 等 |
 | `components/ScoreSummary.vue` | 总分/加分/扣分/基础分汇总卡 |
 | `lib/format.js` | 日期、分值、来源标签 |
 | `lib/evidence.js` | 证明材料 URL 与预览 |
@@ -260,7 +267,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `Auth/Register.vue` | `/register/student` | 学生注册 |
 | `Auth/TeacherRegister.vue` | `/register/teacher` | 教师注册 |
 | `Applications/Index.vue` | `/applications` | 学生我的申请 |
-| `Applications/Create.vue` | `/applications/create` | 个人申请 |
+| `Applications/Create.vue` | `/applications/create` | 个人申请（可选择辅导员发布的活动，选中后类别/名称/分值/日期锁定） |
 | `Applications/Edit.vue` | `/applications/{id}/edit` | 修改未通过申请 |
 | `Applications/GroupCreate.vue` | `/applications/group/create` | 学生集体申请 |
 | `Applications/GroupEdit.vue` | `/applications/group/{id}/edit` | 修改集体申请 |
@@ -268,7 +275,8 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `GroupApplications/Index.vue` | `/teacher/group-applications` | 教师集体申请列表 |
 | `GroupApplications/Create.vue` | `/teacher/group-applications/create` | 教师发起集体申请 |
 | `GroupApplications/Show.vue` | `/teacher/group-applications/{id}` | 教师查看集体申请 |
-| `Review/Index.vue` | `/admin/review`、`/officer/review` | 审核中心（三标签 + 班级筛选 + 班内排行榜 + 扣分 + 学生姓名弹窗明细） |
+| `Review/Index.vue` | `/admin/review`、`/officer/review` | 审核中心（三标签 + 班级筛选 + 活动日期排序 + 班内排行榜 + 批量扣分 + 审核改类别/名称 + 学生姓名弹窗明细） |
+| `Activities/Index.vue` | `/admin/activities` | 辅导员发布活动（列表、发布、停止申请） |
 | `Review/GroupShow.vue` | `/admin/review/groups/{id}` | 集体申请审核详情 |
 | `Appeals/Index.vue` | `/appeals` | 学生申诉 |
 | `Appeals/AdminIndex.vue` | `/admin/appeals` | 申诉审核（含班级筛选） |
@@ -297,6 +305,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
   - 教师：`role:teacher`
   - 排行榜：`role:admin,teacher,college_admin,class_admin`
   - 审核/成绩/统计/用户：`role:admin,college_admin,class_admin`
+  - 活动管理（发布/停止）：`role:class_admin`（辅导员专属）
   - 组织管理、创建用户：`role:admin,college_admin`
   - 类别、学期、导入、设置、审计、学院 CRUD：`role:admin`
 
@@ -320,6 +329,8 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `canCreateRole` | 管理员可建学生/教师/管理员；学院管理员可建学生/教师 |
 
 **重要约定**：所有“列表可见”与“单条可操作”必须同时校验。列表用 `scope*`，详情/写操作再用 `can*`，避免只改前端筛选造成越权。
+
+**活动申请审核**：没有独立 `canReviewActivity`，由 `ReviewController::canReviewApplicationFor` 判断——`activity_id` 非空时仅发布活动的辅导员可审核；`admin`/`college_admin` 可见但只读；班干部端（`officerMode`）直接排除活动申请。删除时发布辅导员与系统管理员可操作。
 
 ### 5.3 前端权限
 
@@ -390,9 +401,13 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 
 ### 6.3 申请与成绩
 
+#### `activities`（辅导员发布的活动）
+`id`、`teacher_id` FK cascade、`category_id` FK restrict、`semester_id` FK restrict、`title`(200)、`description`(500) nullable、`score` decimal(8,1)、`applied_on` date、`deadline` date nullable、`status`(`open`/`closed`)、timestamps。
+索引：`(teacher_id, semester_id)`、`(status, deadline)`。`Activity::scopeAccepting()` = `status=open` 且 `deadline` 为空或 ≥ 今天。
+
 #### `score_applications`（个人申请）
-`id`、`user_id` FK、`category_id` FK、`semester_id` FK、`activity_name`、`applied_on`、`description`(500)、`score`、`final_score` nullable、`status`(`pending`/`approved`/`rejected`/`withdrawn`)、`reviewer_id`、`review_comment`、`reviewed_at`、`evidence_path`、`evidence_name`、timestamps。
-索引：`(status, created_at)`、`(user_id, semester_id)`。
+`id`、`user_id` FK、`category_id` FK、`activity_id` FK nullable（辅导员发布的活动）、`semester_id` FK、`activity_name`、`applied_on`、`description`(500)、`score`、`final_score` nullable、`status`(`pending`/`approved`/`rejected`/`withdrawn`)、`reviewer_id`、`review_comment`、`reviewed_at`、`evidence_path`、`evidence_name`、timestamps。
+索引：`(status, created_at)`、`(user_id, semester_id)`、唯一 `(activity_id, user_id)`（同一活动每人仅一条，防重复申请）。
 
 #### `score_application_evidences`
 `id`、`score_application_id` FK cascade、`path`、`name`、`sort_order`、timestamps。
@@ -446,6 +461,8 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 ```
 colleges 1─n majors 1─n classes 1─n users(student)
 colleges 1─n classes
+users(teacher) 1─n activities 1─n score_applications（activity_id 可空）
+activities n─1 score_categories / semesters
 users(student/teacher) 1─n score_applications 1─n score_application_evidences
 users(teacher/student) 1─n group_applications 1─n group_application_members n─1 users(student)
 group_applications 1─n group_application_evidences
@@ -628,7 +645,47 @@ users n─n (college, major, grade)（grade_admin_user）
 - 用户导入：模板列包含角色识别字段；学生按“学院+专业+年级+班级”匹配班级；教师只需学院；导入后按角色启用。
 - 教师注册：邀请码在系统设置中配置，校验通过即启用。
 
-### 7.12 安装器
+### 7.12 本次需求 1：批量扣分
+
+- 后端 `ScoreController::storeDeduction`：
+  - 入参兼容旧的 `student_id`：非数组时包装为 `student_ids`；
+  - `student_ids`：数组、1–300 人、`distinct`，超限或空返回字段错误；
+  - 目标学生必须 `role=student` 且启用；逐人 `canAccessStudent`（管理端）或 `canOfficerReviewStudent`（班干部，不能扣本人）；
+  - 类别必须 `type=deduct` 且启用；**逐人权限校验在事务外先完成，任一人越权则整体不落库**，错误写到 `student_ids` 字段；
+  - 事务内逐人写 `score_records` 并写一条审计（`create_deduction`，`meta.batch_size`）。
+  - 提示：单人“已为 X 扣减 N 分。”，多人“已为 A、B 等 N 名学生各扣减 N 分。”。
+- 前端 `Review/Index.vue` 扣分弹窗改用 `UserMultiPicker`（搜索/全选/勾选/chips/清空），确认按钮显示“确认扣分（N 人）”。
+- 回归测试 `ReviewActionsAndStudentGroupsTest` 的越权断言由 403 改为 `assertSessionHasErrors('student_ids')` 且无成绩记录。
+
+### 7.13 本次需求 2：辅导员发布活动
+
+- 迁移 `2026_11_22_000001_create_activities_table.php`：`activities` 表 + `score_applications.activity_id`（可空、nullOnDelete）+ 唯一 `(activity_id, user_id)` 防重复申请。
+- `ActivityController`（`/admin/activities`，全部方法 `abort_unless($user->isClassAdmin(), 403)`）：
+  - `index`：本辅导员发布的活动 + 可发布类别；`store`：校验 `title/category_id/score/applied_on/deadline/description`，类别必须是 `type=add`、非志愿服务、`score <= max_score`；`toggle`：开放/停止。
+  - **类别过滤注意**：校级/学院级类别 `code` 为 `NULL`，必须写 `whereNull('code')->orWhere('code','!=','volunteer')`；直接 `where('code','!=','volunteer')` 会因 SQL NULL 比较把这两类过滤掉（已修复并加回归测试）。
+- 学生侧 `ApplicationController::studentActivities`：
+  - 活动按 `scopeAccepting()` + 当前学期 + `AccessScope::classIds($activity->teacher)` 包含学生班级过滤；teacher 关系必须 `select('id','name','role')`，否则 `classIds` 拿不到 role 会返回空集。
+  - `store` 对带 `activity_id` 的申请**服务端覆盖** `category_id/activity_name/score/applied_on`，忽略客户端分值并跳过类别上限校验；校验活动开放、未过截止、属于当前学期、属于本班、未重复申请。
+  - 前端 `Applications/Create.vue`：活动卡片选择后类别按钮禁用、名称只读、日期禁用、分值只读并提示“活动分值由辅导员设置，不能修改”。
+- 审核权限：见 5.2“活动申请审核”；班干部端不展示活动申请。
+
+### 7.14 本次需求 3：审核修改活动归类与名称
+
+- `ScoreService`：`approveApplication` / `updateApprovedApplication` / `approveGroup` 增加可选 `categoryId`、`activityName`：
+  - 分值符号按**新类别**决定：`$signedScore = $category->isDeduct() ? -abs($finalScore) : abs($finalScore)`；志愿服务类别仍强制 0 分并受上限约束。
+  - `updateApprovedApplication` 同步更新 `score_records` 的 `category_id`、`score`、`description`。
+  - 审计 `meta` 记录 `old/new_category_id`、`old/new_activity_name`。
+- `ReviewController`：个人通过/驳回与改分接口接受 `category_id`、`activity_name`（现有 `activity_name` 规则 max 200）。
+- 前端审核弹窗增加类别下拉与活动名称输入。
+
+### 7.15 本次需求 4：审核列表活动日期排序
+
+- `ReviewController::index` 读取 `sort=asc|desc`（默认 desc），个人申请用
+  `orderByRaw("COALESCE(applied_on, DATE(created_at)) {$sort}")`，集体申请同样按成员申请日期排序；仅拼接受控枚举值。
+- `props` 透传 `filters.sort`；前端四个审核列表共用下拉：“活动日期：最新优先 / 最早优先”。
+- 排序在班级/状态/学期/类别/姓名筛选之后生效。
+
+### 7.16 安装器
 
 `public/install.php`：
 1. 检查 PHP 扩展、目录可写、数据库连接。
@@ -650,13 +707,14 @@ runtime/php/php.exe artisan test
 ```
 
 - 使用 SQLite/测试库（见 `phpunit.xml`）与 `RefreshDatabase`。
-- 最近一次全量：**151 passed / 1122 assertions**。
-- 本轮新增：`tests/Feature/ClassAdminGroupReviewAndLeaderboardDetailTest.php`
-  - 辅导员集体审核范围与越权 403
-  - 批量审核范围
-  - 审核/申诉列表班级筛选
-  - 排行榜学生详情角色与范围
-  - 默认全部记录与学期筛选
+- 最近一次全量：**161 passed / 1237 assertions**。
+- 本轮新增 `tests/Feature/ActivityBatchDeductionAndSortTest.php`（9 个测试）：
+  - 辅导员发布活动、类别含 NULL code 的校级/学院级（防回归）、志愿服务/扣分类别不可发布
+  - 学生可见本班活动，服务端锁定篡改的类别/名称/分值/日期
+  - 活动申请仅发布辅导员可审核（其他辅导员/管理员 403）
+  - 审核改类别/名称同步成绩记录与审计
+  - 批量扣分、越权整体回滚、班干部不能扣本人
+  - 活动日期 asc/desc 排序（按 `app.timezone` 还原日期）
 
 ### 8.2 前端构建
 
@@ -728,7 +786,7 @@ runtime/php/php.exe vendor/bin/pint
 7. 验收：
    - `curl -I https://dy.iqiq.cn/login` 返回 200
    - 本地与远端 `public/build/manifest.json` MD5 一致
-   - `/admin/review`、`/leaderboard`、`/admin/appeals`、`/admin/organization` 可访问
+   - `/admin/review`、`/leaderboard`、`/admin/appeals`、`/admin/organization` 可访问；辅导员账号可访问 `/admin/activities`
    - 错误日志无新增 fatal
    - 用真实角色账号走一遍本次改动流程
 
@@ -787,6 +845,9 @@ runtime/php/php.exe vendor/bin/pint
 | 旧仓库历史 | 旧公开提交中曾出现敏感 SQL/xlsx；根目录已重写，但旧 GitHub 提交 SHA 在 GC 前仍可能可访问，建议所有者轮换相关密钥 |
 | 备份完整性 | 备份只打包站点目录；数据库需另行 `mysqldump`。恢复时站点文件与数据库时间点必须匹配 |
 | 时区 | 生产 `APP_TIMEZONE=Asia/Shanghai`；排行榜“本周/本月”依赖它，改动需谨慎 |
+| 活动迁移 | `activities` 表与 `score_applications.activity_id` 必须随代码一起 `migrate --force`；旧数据 `activity_id` 全为 NULL，无需回填 |
+| 活动类别过滤 | 校级/学院级类别 `code` 为 NULL，任何“排除志愿服务”的条件都必须写成 `whereNull('code')->orWhere('code','!=','volunteer')`，否则会漏掉这两类 |
+| 活动截止 | 截止日期只在学生申请时校验，`status` 不会自动变为 `closed`；如需到期自动停止需加定时任务 |
 
 ### 10.3 待办/可改进
 
@@ -809,8 +870,10 @@ runtime/php/php.exe vendor/bin/pint
    ```
    然后访问 <http://localhost:8080>。
 6. 用测试账号分别登录学生、教师、辅导员、学院管理员、系统管理员，走一遍：
-   - 学生提交个人/集体申请
-   - 审核端审核、驳回、取消通过
+   - 学生提交个人/集体申请、申请辅导员发布的活动
+   - 辅导员发布活动并审核本班活动申请
+   - 审核端审核、驳回、取消通过、修改类别/名称
+   - 审核端批量扣分、活动日期正/倒序
    - 排行榜点击学生查看明细
    - 审核列表班级筛选
 7. 修改前先跑 `artisan test` 与 `npm run build` 建立基线。
@@ -822,27 +885,27 @@ runtime/php/php.exe vendor/bin/pint
 ## 12. 本轮改动文件清单（便于 code review）
 
 后端：
-- `app/Support/AccessScope.php`
-- `app/Http/Controllers/ReviewController.php`
-- `app/Http/Controllers/AppealController.php`
-- `app/Http/Controllers/ScoreController.php`
-- `app/Http/Middleware/HandleInertiaRequests.php`
-- `routes/web.php`
+- `app/Http/Controllers/ActivityController.php`（新增：辅导员发布/停止活动）
+- `app/Http/Controllers/ApplicationController.php`（学生可见活动、提交锁定字段）
+- `app/Http/Controllers/ReviewController.php`（审核改类别/名称、活动审核权限、日期排序）
+- `app/Http/Controllers/ScoreController.php`（批量扣分）
+- `app/Services/ScoreService.php`（审核/改分支持类别与名称）
+- `app/Models/Activity.php`（新增）、`app/Models/ScoreApplication.php`（activity 关系）
+- `database/migrations/2026_11_22_000001_create_activities_table.php`（新增）
+- `routes/web.php`（`role:class_admin` 活动路由）
+- `public/install.php`（requiredTables 含 `activities`）
 
 前端：
-- `resources/js/pages/Review/Index.vue`
-- `resources/js/pages/Review/GroupShow.vue`
-- `resources/js/pages/Appeals/AdminIndex.vue`
-- `resources/js/pages/Leaderboard/Index.vue`
-- `resources/js/pages/Students/Show.vue`
-- `resources/js/components/ui/PeriodSelect.vue`
-- `resources/js/components/ui/UserPicker.vue`
-- `resources/js/components/ui/StudentRecordsModal.vue`
-- `resources/js/components/ui/EvidenceGallery.vue`
+- `resources/js/pages/Activities/Index.vue`（新增：活动发布页）
+- `resources/js/pages/Applications/Create.vue`（活动卡片与锁定）
+- `resources/js/pages/Applications/Edit.vue`（活动申请编辑限制）
+- `resources/js/pages/Review/Index.vue`（批量扣分、改类别/名称、日期排序）
+- `resources/js/pages/Review/GroupShow.vue`（活动申请只读提示）
+- `resources/js/components/ui/UserMultiPicker.vue`（新增：批量选人）
+- `resources/js/layouts/AuthenticatedLayout.vue`（辅导员“发布活动”菜单）
 
 测试与文档：
-- `tests/Feature/ClassAdminGroupReviewAndLeaderboardDetailTest.php`
-- `INSTALL.md`
-- `README.md`
-- `docs/README-detail.md`
+- `tests/Feature/ActivityBatchDeductionAndSortTest.php`（新增，9 个测试）
+- `tests/Feature/ReviewActionsAndStudentGroupsTest.php`（越权扣分断言更新）
+- `INSTALL.md`（验收清单 22–27）
 - `docs/HANDOFF.md`（本文件）

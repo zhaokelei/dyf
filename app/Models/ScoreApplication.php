@@ -9,6 +9,7 @@ class ScoreApplication extends Model
     protected $fillable = [
         'user_id',
         'category_id',
+        'activity_id',
         'semester_id',
         'activity_name',
         'applied_on',
@@ -46,6 +47,11 @@ class ScoreApplication extends Model
     public function semester()
     {
         return $this->belongsTo(Semester::class);
+    }
+
+    public function activity()
+    {
+        return $this->belongsTo(Activity::class);
     }
 
     public function reviewer()

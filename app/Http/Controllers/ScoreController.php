@@ -202,37 +202,52 @@ class ScoreController extends Controller
             return back()->with('error', '系统尚未设置当前学期，暂时无法扣分。');
         }
 
+        if (! $request->has('student_ids') && $request->filled('student_id')) {
+            $request->merge(['student_ids' => [$request->integer('student_id')]]);
+        }
+
         $data = $request->validate([
-            'student_id' => ['required', 'integer'],
+            'student_ids' => ['required', 'array', 'min:1', 'max:300'],
+            'student_ids.*' => ['integer', 'distinct'],
             'category_id' => ['required', 'integer'],
             'score' => ['required', 'numeric', 'min:0.5', 'max:1000', 'multiple_of:0.5'],
             'applied_on' => ['required', 'date', 'before_or_equal:today'],
             'description' => ['required', 'string', 'max:500'],
         ], [], [
-            'student_id' => '学生',
+            'student_ids' => '学生',
+            'student_ids.*' => '学生',
             'category_id' => '扣分类别',
             'score' => '扣分分值',
             'applied_on' => '扣分日期',
             'description' => '扣分原因',
         ]);
 
-        $student = User::query()
-            ->whereKey($data['student_id'])
+        $students = User::query()
+            ->whereIn('id', $data['student_ids'])
             ->where('role', 'student')
             ->where('is_active', true)
-            ->first();
+            ->get();
 
-        if (! $student) {
+        $foundIds = $students->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $missing = array_diff(array_map('intval', $data['student_ids']), $foundIds);
+
+        if ($missing !== []) {
             throw ValidationException::withMessages([
-                'student_id' => '请选择有效的在读学生。',
+                'student_ids' => '部分学生不存在或不是在读学生，请刷新页面后重新选择。',
             ]);
         }
 
-        $allowed = $officerMode
-            ? $this->access->canOfficerReviewStudent($actor, $student)
-            : $this->access->canAccessStudent($actor, $student);
+        foreach ($students as $student) {
+            $allowed = $officerMode
+                ? $this->access->canOfficerReviewStudent($actor, $student)
+                : $this->access->canAccessStudent($actor, $student);
 
-        abort_unless($allowed, 403, '无权为该学生扣分。');
+            if (! $allowed) {
+                throw ValidationException::withMessages([
+                    'student_ids' => "无权为 {$student->name} 扣分。",
+                ]);
+            }
+        }
 
         $category = ScoreCategory::query()
             ->whereKey($data['category_id'])
@@ -248,25 +263,36 @@ class ScoreController extends Controller
 
         $score = -abs((float) $data['score']);
 
-        $record = ScoreRecord::create([
-            'user_id' => $student->id,
-            'category_id' => $category->id,
-            'semester_id' => $semester->id,
-            'score' => $score,
-            'applied_on' => $data['applied_on'],
-            'source_type' => 'manual',
-            'description' => $data['description'],
-            'created_by' => $actor->id,
-        ]);
+        DB::transaction(function () use ($students, $category, $semester, $score, $data, $actor) {
+            foreach ($students as $student) {
+                $record = ScoreRecord::create([
+                    'user_id' => $student->id,
+                    'category_id' => $category->id,
+                    'semester_id' => $semester->id,
+                    'score' => $score,
+                    'applied_on' => $data['applied_on'],
+                    'source_type' => 'manual',
+                    'description' => $data['description'],
+                    'created_by' => $actor->id,
+                ]);
 
-        $this->scores->audit($actor, 'create_deduction', $record, [
-            'student_id' => $student->id,
-            'student_id_number' => $student->student_id,
-            'category' => $category->name,
-            'score' => $score,
-        ]);
+                $this->scores->audit($actor, 'create_deduction', $record, [
+                    'student_id' => $student->id,
+                    'student_id_number' => $student->student_id,
+                    'category' => $category->name,
+                    'score' => $score,
+                    'batch_size' => $students->count(),
+                ]);
+            }
+        });
 
-        return back()->with('success', "已为 {$student->name} 扣减 ".abs($score).' 分。');
+        $names = $students->take(3)->pluck('name')->implode('、');
+        $suffix = $students->count() > 3 ? ' 等' : '';
+        $message = $students->count() === 1
+            ? "已为 {$names} 扣减 ".abs($score).' 分。'
+            : "已为 {$names}{$suffix} {$students->count()} 名学生各扣减 ".abs($score).' 分。';
+
+        return back()->with('success', $message);
     }
 
     public function updateRecord(Request $request, ScoreRecord $record): RedirectResponse

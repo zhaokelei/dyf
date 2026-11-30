@@ -20,6 +20,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -40,6 +41,7 @@ class ReviewController extends Controller
         $semesterId = $request->input('semester_id');
         $categoryId = $request->input('category_id');
         $search = $request->input('search');
+        $sort = $request->input('sort') === 'asc' ? 'asc' : 'desc';
         $page = PageSize::resolve($request, 10);
 
         $user = $request->user();
@@ -56,12 +58,10 @@ class ReviewController extends Controller
         }
 
         $personalQuery = ScoreApplication::query();
-        $officerMode
-            ? $this->access->scopeOfficerApplications($personalQuery, $user)
-            : $this->access->scopePersonalApplications($personalQuery, $user);
+        $this->scopeReviewableApplications($personalQuery, $user, $officerMode);
 
         $personal = $personalQuery
-            ->with(['user:id,name,student_id,class_name,college,grade', 'category:id,name,code,type', 'semester:id,name', 'reviewer:id,name', 'evidences:id,score_application_id,name,sort_order'])
+            ->with(['user:id,name,student_id,class_name,college,grade', 'category:id,name,code,type', 'activity:id,teacher_id,title', 'semester:id,name', 'reviewer:id,name', 'evidences:id,score_application_id,name,sort_order'])
             ->when($status !== 'all', fn ($q) => $q->where('status', $status))
             ->when($semesterId, fn ($q) => $q->where('semester_id', $semesterId))
             ->when($categoryId, fn ($q) => $q->where('category_id', $categoryId))
@@ -72,9 +72,16 @@ class ReviewController extends Controller
                         ->orWhere('student_id', 'like', "%{$value}%");
                 });
             })
-            ->latest()
+            ->orderByRaw("COALESCE(applied_on, DATE(created_at)) {$sort}")
+            ->orderBy('id', $sort)
             ->paginate($page['limit'], ['*'], 'personal_page')
             ->withQueryString();
+
+        $personal->getCollection()->transform(function (ScoreApplication $item) use ($user, $officerMode) {
+            $item->setAttribute('can_review', $this->canReviewApplicationFor($user, $item, $officerMode));
+
+            return $item;
+        });
 
         $groupQuery = GroupApplication::query();
         $officerMode
@@ -103,7 +110,8 @@ class ReviewController extends Controller
                         ->orWhereHas('initiator', fn ($t) => $t->where('name', 'like', "%{$value}%"));
                 });
             })
-            ->latest()
+            ->orderByRaw("COALESCE(applied_on, DATE(created_at)) {$sort}")
+            ->orderBy('id', $sort)
             ->paginate($page['limit'], ['*'], 'group_page')
             ->withQueryString();
 
@@ -134,8 +142,8 @@ class ReviewController extends Controller
                         ->orWhere('student_id', 'like', "%{$value}%");
                 });
             })
-            ->orderByDesc('applied_on')
-            ->orderByDesc('id')
+            ->orderBy('applied_on', $sort)
+            ->orderBy('id', $sort)
             ->paginate($page['limit'], ['*'], 'manual_page')
             ->withQueryString();
 
@@ -169,6 +177,7 @@ class ReviewController extends Controller
                 'category_id' => $categoryId,
                 'class_id' => $classId,
                 'search' => $search,
+                'sort' => $sort,
                 'manual_status' => $manualStatus,
                 'board_class_id' => $request->integer('board_class_id') ?: null,
             ],
@@ -426,6 +435,12 @@ class ReviewController extends Controller
             'application' => $groupApplication,
             'officerMode' => $officerMode,
             'canDelete' => ! $officerMode && $this->access->canAccessGroup($user, $groupApplication),
+            'categories' => ScoreCategory::query()
+                ->where('is_active', true)
+                ->where('type', '!=', 'volunteer')
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get(['id', 'name', 'type', 'code']),
         ]);
     }
 
@@ -434,26 +449,60 @@ class ReviewController extends Controller
         abort_unless($this->canReviewPersonal($request, $application), 403, '无权审核该申请。');
 
         $application->loadMissing('category');
-        $isVolunteer = $application->category?->isVolunteer() ?? false;
+        $category = $this->targetCategory($request, $application);
+        $isVolunteer = $category->isVolunteer();
 
         $data = $request->validate([
             'final_score' => $isVolunteer
                 ? ['nullable', 'numeric']
                 : ['required', 'numeric', 'min:0.5', 'max:1000', 'multiple_of:0.5'],
             'review_comment' => ['nullable', 'string', 'max:1000'],
+            'category_id' => ['nullable', 'integer'],
+            'activity_name' => ['nullable', 'string', 'max:200'],
         ], [], [
             'final_score' => '核定分值',
             'review_comment' => '审核意见',
+            'category_id' => '活动类别',
+            'activity_name' => '活动名称',
         ]);
 
         $this->scores->approveApplication(
             $application,
             $request->user(),
             $isVolunteer ? 0 : (float) $data['final_score'],
-            $data['review_comment'] ?? null
+            $data['review_comment'] ?? null,
+            $category->id,
+            $data['activity_name'] ?? null
         );
 
         return back()->with('success', '审核通过，已生成德育分记录。');
+    }
+
+    private function targetCategory(Request $request, ScoreApplication $application): ScoreCategory
+    {
+        $categoryId = $request->integer('category_id') ?: null;
+
+        if (! $categoryId) {
+            $category = $application->category;
+
+            if (! $category) {
+                throw ValidationException::withMessages([
+                    'category_id' => '申请类别不存在，请重新选择。',
+                ]);
+            }
+
+            return $category;
+        }
+
+        $category = ScoreCategory::query()->where('is_active', true)->find($categoryId);
+
+        if (! $category) {
+            throw ValidationException::withMessages([
+                'category_id' => '所选类别不可用，请刷新页面后重试。',
+            ]);
+        }
+
+        return $category;
     }
 
     public function rejectPersonal(Request $request, ScoreApplication $application): RedirectResponse
@@ -479,13 +528,20 @@ class ReviewController extends Controller
             'final_scores' => ['nullable', 'array'],
             'final_scores.*' => ['numeric', 'min:0.5', 'max:1000', 'multiple_of:0.5'],
             'review_comment' => ['nullable', 'string', 'max:1000'],
+            'category_id' => ['nullable', 'integer'],
+            'title' => ['nullable', 'string', 'max:200'],
+        ], [], [
+            'category_id' => '活动类别',
+            'title' => '活动名称',
         ]);
 
         $this->scores->approveGroup(
             $groupApplication,
             $request->user(),
             $data['final_scores'] ?? [],
-            $data['review_comment'] ?? null
+            $data['review_comment'] ?? null,
+            $request->integer('category_id') ?: null,
+            $data['title'] ?? null
         );
 
         return back()->with('success', '集体申请已通过，成员德育分已生成。');
@@ -540,26 +596,33 @@ class ReviewController extends Controller
         abort_unless($application->status === 'approved', 403, '只有已通过的申请可以修改。');
 
         $application->loadMissing('category');
-        $isVolunteer = $application->category?->isVolunteer() ?? false;
+        $category = $this->targetCategory($request, $application);
+        $isVolunteer = $category->isVolunteer();
 
         $data = $request->validate([
             'final_score' => $isVolunteer
                 ? ['nullable', 'numeric']
                 : ['required', 'numeric', 'min:0.5', 'max:1000', 'multiple_of:0.5'],
             'review_comment' => ['nullable', 'string', 'max:1000'],
+            'category_id' => ['nullable', 'integer'],
+            'activity_name' => ['nullable', 'string', 'max:200'],
         ], [], [
             'final_score' => '核定分值',
             'review_comment' => '审核意见',
+            'category_id' => '活动类别',
+            'activity_name' => '活动名称',
         ]);
 
         $this->scores->updateApprovedApplication(
             $application,
             $user,
             $isVolunteer ? 0 : (float) $data['final_score'],
-            $data['review_comment'] ?? null
+            $data['review_comment'] ?? null,
+            $category->id,
+            $data['activity_name'] ?? null
         );
 
-        return back()->with('success', '已修改核定分值，学生德育分已同步更新。');
+        return back()->with('success', '已保存修改，学生德育分已同步更新。');
     }
 
     public function cancelGroupApproval(Request $request, GroupApplication $groupApplication): RedirectResponse
@@ -586,6 +649,7 @@ class ReviewController extends Controller
         $user = $request->user();
 
         if ($this->isOfficerMode($request)) {
+            abort_if($application->activity_id !== null, 403, '辅导员发布的活动申请由发布辅导员处理。');
             abort_unless(
                 $this->access->canOfficerReviewStudent($user, $application->user),
                 403,
@@ -598,6 +662,15 @@ class ReviewController extends Controller
                 403,
                 '无权删除该申请。'
             );
+
+            if ($application->activity_id) {
+                $teacherId = $application->activity()->value('teacher_id');
+                abort_unless(
+                    (int) $teacherId === (int) $user->id || $user->isAdmin(),
+                    403,
+                    '辅导员发布的活动申请只能由发布辅导员或系统管理员删除。'
+                );
+            }
         }
 
         $result = $this->scores->deleteApplication($application, $user);
@@ -636,21 +709,51 @@ class ReviewController extends Controller
 
     private function canReviewPersonal(Request $request, ScoreApplication $application): bool
     {
-        $user = $request->user();
+        return $this->canReviewApplicationFor($request->user(), $application, $this->isOfficerMode($request));
+    }
 
-        if ($this->isOfficerMode($request)) {
-            return $this->access->canOfficerReviewStudent($user, $application->user);
+    private function canReviewApplicationFor(User $user, ScoreApplication $application, bool $officerMode): bool
+    {
+        if ($application->activity_id) {
+            if ($officerMode) {
+                return false;
+            }
+
+            $teacherId = $application->relationLoaded('activity')
+                ? $application->activity?->teacher_id
+                : $application->activity()->value('teacher_id');
+
+            return (int) $teacherId === (int) $user->id;
         }
 
-        return $this->access->canAccessStudent($user, $application->user);
+        return $officerMode
+            ? $this->access->canOfficerReviewStudent($user, $application->user)
+            : $this->access->canAccessStudent($user, $application->user);
+    }
+
+    private function scopeReviewableApplications($query, User $user, bool $officerMode): void
+    {
+        if ($officerMode) {
+            $this->access->scopeOfficerApplications($query, $user);
+            $query->whereNull('activity_id');
+
+            return;
+        }
+
+        $this->access->scopePersonalApplications($query, $user);
+
+        if ($user->isClassAdmin()) {
+            $query->where(function ($sub) use ($user) {
+                $sub->whereNull('activity_id')
+                    ->orWhereHas('activity', fn ($a) => $a->where('teacher_id', $user->id));
+            });
+        }
     }
 
     private function counts($user, bool $officerMode = false): array
     {
         $personal = ScoreApplication::query();
-        $officerMode
-            ? $this->access->scopeOfficerApplications($personal, $user)
-            : $this->access->scopePersonalApplications($personal, $user);
+        $this->scopeReviewableApplications($personal, $user, $officerMode);
 
         $groups = GroupApplication::query();
         $officerMode
@@ -709,9 +812,7 @@ class ReviewController extends Controller
                     $application = ScoreApplication::find($id);
 
                     $allowed = $application
-                        && ($officerMode
-                            ? $this->access->canOfficerReviewStudent($reviewer, $application->user)
-                            : $this->access->canAccessStudent($reviewer, $application->user));
+                        && $this->canReviewApplicationFor($reviewer, $application, $officerMode);
 
                     if (! $application || $application->status !== 'pending' || ! $allowed) {
                         $failed++;

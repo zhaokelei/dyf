@@ -1,7 +1,7 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
-import { AlertTriangle, ArrowLeft, CalendarRange, Check, Info } from 'lucide-vue-next';
+import { AlertTriangle, ArrowLeft, CalendarRange, Check, Info, Lock, Megaphone } from 'lucide-vue-next';
 import AuthenticatedLayout from '@/layouts/AuthenticatedLayout.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import Card from '@/components/ui/Card.vue';
@@ -12,8 +12,10 @@ import Button from '@/components/ui/Button.vue';
 
 const props = defineProps({
     categories: { type: Array, default: () => [] },
+    activities: { type: Array, default: () => [] },
     currentSemester: { type: Object, default: null },
     selectedCategory: { type: Number, default: null },
+    selectedActivity: { type: Number, default: null },
     volunteer: { type: Object, default: () => ({}) },
 });
 
@@ -27,6 +29,7 @@ const initialCategory = props.categories.find(
 ) ?? null;
 
 const form = useForm({
+    activity_id: '',
     category_id: initialCategory?.id ?? '',
     activity_name: '',
     applied_on: today,
@@ -35,11 +38,47 @@ const form = useForm({
     evidence: [],
 });
 
+const activityId = ref(props.selectedActivity ?? '');
+const chosenActivity = computed(
+    () => props.activities.find((item) => String(item.id) === String(activityId.value)) ?? null,
+);
+const activityLocked = computed(() => chosenActivity.value !== null);
+
 const selected = computed(() => props.categories.find((item) => item.id === form.category_id) ?? null);
 const isVolunteerSelected = computed(() => selected.value?.code === 'volunteer');
 const volunteerLimitReached = computed(() => Boolean(props.volunteer?.limit_reached));
 
+function selectActivity(activity) {
+    if (String(activityId.value) === String(activity.id)) {
+        clearActivity();
+
+        return;
+    }
+
+    activityId.value = activity.id;
+    form.category_id = activity.category_id;
+    form.activity_name = activity.title;
+    form.applied_on = activity.applied_on;
+    form.score = activity.score;
+
+    if (!form.description) {
+        form.description = `参加“${activity.title}”`;
+    }
+}
+
+function clearActivity() {
+    activityId.value = '';
+    form.category_id = '';
+    form.activity_name = '';
+    form.applied_on = today;
+    form.score = '';
+}
+
 function selectCategory(category) {
+    if (activityLocked.value) {
+        return;
+    }
+
     if (category.code === 'volunteer' && volunteerLimitReached.value) {
         return;
     }
@@ -54,6 +93,8 @@ function selectCategory(category) {
 }
 
 function submit() {
+    form.activity_id = activityId.value || '';
+
     form.post('/applications', {
         forceFormData: true,
         preserveScroll: true,
@@ -82,16 +123,66 @@ function submit() {
 
         <form class="grid grid-cols-1 gap-4 lg:grid-cols-3" @submit.prevent="submit">
             <div class="space-y-4 lg:col-span-2">
-                <Card title="选择类别" description="根据活动级别选择对应类别，扣分类别请谨慎选择">
+                <Card
+                    v-if="activities.length"
+                    title="辅导员发布的活动"
+                    description="选择后可一键申请，活动类别、名称、日期与分值由辅导员统一设置，不能自行修改"
+                >
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <button
+                            v-for="activity in activities"
+                            :key="activity.id"
+                            type="button"
+                            :class="[
+                                'relative rounded-xl border p-4 text-left transition',
+                                String(activityId) === String(activity.id)
+                                    ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/15'
+                                    : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/60',
+                            ]"
+                            @click="selectActivity(activity)"
+                        >
+                            <span
+                                v-if="String(activityId) === String(activity.id)"
+                                class="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-white"
+                            >
+                                <Check class="h-3 w-3" />
+                            </span>
+                            <div class="flex flex-wrap items-center gap-2 pr-6">
+                                <Megaphone class="h-3.5 w-3.5 text-brand-500" />
+                                <span class="text-sm font-semibold text-slate-800">{{ activity.title }}</span>
+                                <span class="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
+                                    {{ activity.score }} 分
+                                </span>
+                            </div>
+                            <p class="mt-1.5 text-xs text-slate-500">
+                                {{ activity.category_name }} · 活动日期 {{ activity.applied_on }}
+                                <span v-if="activity.deadline"> · 截止 {{ activity.deadline }}</span>
+                            </p>
+                            <p v-if="activity.description" class="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-400">
+                                {{ activity.description }}
+                            </p>
+                            <p class="mt-1 text-[11px] text-slate-400">发布人：{{ activity.teacher_name }}</p>
+                        </button>
+                    </div>
+                    <p v-if="activityLocked" class="mt-3 flex items-center gap-1.5 text-xs text-brand-700">
+                        <Lock class="h-3.5 w-3.5" />
+                        已选择“{{ chosenActivity?.title }}”，活动信息已锁定，再次点击可取消选择。
+                    </p>
+                </Card>
+
+                <Card
+                    title="选择类别"
+                    :description="activityLocked ? '已选择辅导员活动，类别由活动确定，无需手动选择' : '根据活动级别选择对应类别，扣分类别请谨慎选择'"
+                >
                     <div v-if="categories.length" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <button
                             v-for="category in categories"
                             :key="category.id"
                             type="button"
-                            :disabled="category.code === 'volunteer' && volunteerLimitReached"
+                            :disabled="activityLocked || (category.code === 'volunteer' && volunteerLimitReached)"
                             :class="[
                                 'relative rounded-xl border p-4 text-left transition',
-                                category.code === 'volunteer' && volunteerLimitReached
+                                activityLocked || (category.code === 'volunteer' && volunteerLimitReached)
                                     ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-70'
                                     : form.category_id === category.id
                                         ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/15'
@@ -132,22 +223,47 @@ function submit() {
                 <Card title="申请信息">
                     <div class="space-y-4">
                         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                            <Field label="活动名称" :error="form.errors.activity_name" required hint="请填写参加的具体活动或事项">
+                            <Field
+                                label="活动名称"
+                                :error="form.errors.activity_name"
+                                required
+                                :hint="activityLocked ? '由辅导员发布的活动自动填写，不能修改' : '请填写参加的具体活动或事项'"
+                            >
                                 <input
                                     v-model="form.activity_name"
                                     type="text"
                                     maxlength="200"
                                     placeholder="例如：2026 年校级暑期社会实践"
                                     class="input"
+                                    :readonly="activityLocked"
+                                    :class="activityLocked ? 'cursor-not-allowed bg-slate-50 text-slate-500' : ''"
                                 />
                             </Field>
 
-                            <Field label="申请日期" :error="form.errors.applied_on" required hint="精确到日期">
-                                <input v-model="form.applied_on" type="date" :max="today" class="input" />
+                            <Field
+                                label="申请日期"
+                                :error="form.errors.applied_on"
+                                required
+                                :hint="activityLocked ? '活动日期由辅导员设置' : '精确到日期'"
+                            >
+                                <input
+                                    v-model="form.applied_on"
+                                    type="date"
+                                    :max="today"
+                                    class="input"
+                                    :disabled="activityLocked"
+                                    :class="activityLocked ? 'cursor-not-allowed bg-slate-50 text-slate-500' : ''"
+                                />
                             </Field>
                         </div>
 
-                        <Field v-if="!isVolunteerSelected" label="申请分值" :error="form.errors.score" required :hint="selected?.max_score ? `该类别单次最多 ${selected.max_score} 分` : '支持 0.5 分，如 5 或 4.5'">
+                        <Field
+                            v-if="!isVolunteerSelected"
+                            label="申请分值"
+                            :error="form.errors.score"
+                            required
+                            :hint="activityLocked ? '活动分值由辅导员设置，不能修改' : (selected?.max_score ? `该类别单次最多 ${selected.max_score} 分` : '支持 0.5 分，如 5 或 4.5')"
+                        >
                             <div class="relative">
                                 <input
                                     v-model="form.score"
@@ -157,6 +273,8 @@ function submit() {
                                     inputmode="decimal"
                                     placeholder="例如 5 或 4.5"
                                     class="input !pr-10"
+                                    :readonly="activityLocked"
+                                    :class="activityLocked ? 'cursor-not-allowed bg-slate-50 text-slate-500' : ''"
                                 />
                                 <span class="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">分</span>
                             </div>

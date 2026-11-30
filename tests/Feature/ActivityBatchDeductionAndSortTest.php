@@ -1,0 +1,399 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Activity;
+use App\Models\AuditLog;
+use App\Models\College;
+use App\Models\Major;
+use App\Models\SchoolClass;
+use App\Models\ScoreApplication;
+use App\Models\ScoreCategory;
+use App\Models\ScoreRecord;
+use App\Models\Semester;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
+use Tests\TestCase;
+
+class ActivityBatchDeductionAndSortTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+
+    private User $teacher;
+
+    private User $otherTeacher;
+
+    private College $college;
+
+    private Major $major;
+
+    private SchoolClass $classA;
+
+    private SchoolClass $classB;
+
+    private User $student1;
+
+    private User $student2;
+
+    private User $outsider;
+
+    private ScoreCategory $schoolCategory;
+
+    private ScoreCategory $collegeCategory;
+
+    private ScoreCategory $deductCategory;
+
+    private ScoreCategory $volunteerCategory;
+
+    private Semester $semester;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->admin = $this->makeUser('admin-act', '系统管理员', 'admin');
+        $this->college = College::create(['name' => '信息工程学院', 'is_active' => true]);
+        $this->major = Major::create([
+            'college_id' => $this->college->id,
+            'name' => '计算机科学与技术',
+            'is_active' => true,
+        ]);
+        $this->classA = $this->makeClass('计算机2601班', '2026级');
+        $this->classB = $this->makeClass('计算机2602班', '2026级');
+
+        $this->teacher = $this->makeUser('T2601', '辅导员甲', 'class_admin');
+        $this->otherTeacher = $this->makeUser('T2602', '辅导员乙', 'class_admin');
+        DB::table('class_admin_user')->insert([
+            ['user_id' => $this->teacher->id, 'class_id' => $this->classA->id],
+            ['user_id' => $this->otherTeacher->id, 'class_id' => $this->classB->id],
+        ]);
+
+        $this->student1 = $this->makeStudent('2601001', '学生甲', $this->classA);
+        $this->student2 = $this->makeStudent('2601002', '学生乙', $this->classA);
+        $this->outsider = $this->makeStudent('2602001', '外班学生', $this->classB);
+
+        $this->schoolCategory = ScoreCategory::create(['name' => '校级活动', 'type' => 'add', 'code' => null]);
+        $this->collegeCategory = ScoreCategory::create(['name' => '学院级活动', 'type' => 'add', 'code' => null]);
+        $this->deductCategory = ScoreCategory::create(['name' => '违纪扣分', 'type' => 'deduct', 'code' => null]);
+        $this->volunteerCategory = ScoreCategory::query()->where('code', 'volunteer')->firstOrFail();
+
+        $this->semester = Semester::create([
+            'academic_year' => '2026-2027',
+            'term' => 1,
+            'name' => '2026-2027学年第一学期',
+            'is_current' => true,
+        ]);
+    }
+
+    public function test_class_admin_can_publish_activity_and_category_list_includes_null_code_categories(): void
+    {
+        $this->actingAs($this->teacher)
+            ->get('/admin/activities')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Activities/Index')
+                ->has('categories', 2)
+                ->where('categories.0.name', '校级活动')
+                ->where('categories.1.name', '学院级活动'));
+
+        $this->actingAs($this->teacher)
+            ->post('/admin/activities', [
+                'title' => '校园志愿日',
+                'category_id' => $this->schoolCategory->id,
+                'score' => 3,
+                'applied_on' => now()->toDateString(),
+                'description' => '统一组织',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('activities', [
+            'teacher_id' => $this->teacher->id,
+            'category_id' => $this->schoolCategory->id,
+            'title' => '校园志愿日',
+            'score' => 3,
+            'status' => 'open',
+        ]);
+    }
+
+    public function test_activity_cannot_use_volunteer_or_deduct_category(): void
+    {
+        foreach ([$this->volunteerCategory, $this->deductCategory] as $category) {
+            $this->actingAs($this->teacher)
+                ->post('/admin/activities', [
+                    'title' => '非法活动',
+                    'category_id' => $category->id,
+                    'score' => 2,
+                    'applied_on' => now()->toDateString(),
+                ])
+                ->assertSessionHasErrors('category_id');
+        }
+
+        $this->assertDatabaseCount('activities', 0);
+    }
+
+    public function test_student_sees_managed_activity_and_server_locks_submitted_fields(): void
+    {
+        Storage::fake('local');
+
+        $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '辅导员发布活动', 3);
+
+        $this->actingAs($this->student1)
+            ->get('/applications/create')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Applications/Create')
+                ->has('activities', 1)
+                ->where('activities.0.id', $activity->id));
+
+        $this->actingAs($this->outsider)
+            ->get('/applications/create')
+            ->assertInertia(fn (Assert $page) => $page->has('activities', 0));
+
+        $this->actingAs($this->student1)
+            ->post('/applications', [
+                'activity_id' => $activity->id,
+                'category_id' => $this->collegeCategory->id,
+                'activity_name' => '篡改名称',
+                'score' => 99,
+                'applied_on' => '2020-01-01',
+                'description' => '参与活动',
+                'evidence' => [UploadedFile::fake()->image('proof.jpg')],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $application = ScoreApplication::query()->latest('id')->first();
+
+        $this->assertSame($activity->id, $application->activity_id);
+        $this->assertSame($activity->category_id, $application->category_id);
+        $this->assertSame('辅导员发布活动', $application->activity_name);
+        $this->assertSame(3.0, $application->score);
+        $this->assertSame($activity->applied_on->toDateString(), $application->applied_on->toDateString());
+    }
+
+    public function test_only_publishing_teacher_can_review_activity_application(): void
+    {
+        $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '辅导员发布活动', 3);
+        $application = $this->makeApplication($this->student1, $this->schoolCategory, [
+            'activity_id' => $activity->id,
+            'activity_name' => $activity->title,
+            'score' => 3,
+        ]);
+
+        $this->actingAs($this->otherTeacher)
+            ->put("/admin/applications/{$application->id}/approve", ['final_score' => 3])
+            ->assertForbidden();
+
+        $this->actingAs($this->admin)
+            ->put("/admin/applications/{$application->id}/approve", ['final_score' => 3])
+            ->assertForbidden();
+
+        $this->actingAs($this->teacher)
+            ->put("/admin/applications/{$application->id}/approve", ['final_score' => 3])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('approved', $application->fresh()->status);
+        $this->assertDatabaseHas('score_records', [
+            'user_id' => $this->student1->id,
+            'score' => 3,
+        ]);
+    }
+
+    public function test_review_can_change_category_and_name_and_syncs_score_record(): void
+    {
+        $application = $this->makeApplication($this->student1, $this->schoolCategory, [
+            'activity_name' => '校级征文比赛',
+            'score' => 4,
+        ]);
+
+        $this->actingAs($this->teacher)
+            ->put("/admin/applications/{$application->id}/approve", [
+                'final_score' => 5,
+                'category_id' => $this->collegeCategory->id,
+                'activity_name' => '院级征文比赛',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $application->refresh();
+        $this->assertSame($this->collegeCategory->id, $application->category_id);
+        $this->assertSame('院级征文比赛', $application->activity_name);
+        $this->assertSame(5.0, $application->final_score);
+
+        $this->assertDatabaseHas('score_records', [
+            'user_id' => $this->student1->id,
+            'category_id' => $this->collegeCategory->id,
+            'description' => '院级征文比赛',
+            'score' => 5,
+        ]);
+
+        $audit = AuditLog::query()->where('action', 'approve_application')->latest('id')->first();
+        $this->assertSame($this->schoolCategory->id, $audit->meta['old_category_id']);
+        $this->assertSame($this->collegeCategory->id, $audit->meta['new_category_id']);
+        $this->assertSame('校级征文比赛', $audit->meta['old_activity_name']);
+        $this->assertSame('院级征文比赛', $audit->meta['new_activity_name']);
+    }
+
+    public function test_batch_deduction_creates_records_for_multiple_students(): void
+    {
+        $this->actingAs($this->teacher)
+            ->post('/admin/deductions', [
+                'student_ids' => [$this->student1->id, $this->student2->id],
+                'category_id' => $this->deductCategory->id,
+                'score' => 1.5,
+                'applied_on' => now()->toDateString(),
+                'description' => '迟到',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(2, ScoreRecord::query()->count());
+        $this->assertDatabaseHas('score_records', ['user_id' => $this->student1->id, 'score' => -1.5]);
+        $this->assertDatabaseHas('score_records', ['user_id' => $this->student2->id, 'score' => -1.5]);
+        $this->assertSame(2, AuditLog::query()->where('action', 'create_deduction')->count());
+    }
+
+    public function test_batch_deduction_rejects_out_of_scope_student(): void
+    {
+        $this->actingAs($this->teacher)
+            ->post('/admin/deductions', [
+                'student_ids' => [$this->student1->id, $this->outsider->id],
+                'category_id' => $this->deductCategory->id,
+                'score' => 1,
+                'applied_on' => now()->toDateString(),
+                'description' => '迟到',
+            ])
+            ->assertSessionHasErrors('student_ids');
+
+        $this->assertSame(0, ScoreRecord::query()->count());
+    }
+
+    public function test_officer_batch_deduction_cannot_deduct_self(): void
+    {
+        DB::table('class_officer_user')->insert([
+            'user_id' => $this->student1->id,
+            'class_id' => $this->classA->id,
+            'title' => '班长',
+        ]);
+
+        $this->actingAs($this->student1)
+            ->post('/officer/deductions', [
+                'student_ids' => [$this->student1->id, $this->student2->id],
+                'category_id' => $this->deductCategory->id,
+                'score' => 1,
+                'applied_on' => now()->toDateString(),
+                'description' => '迟到',
+            ])
+            ->assertSessionHasErrors('student_ids');
+
+        $this->assertSame(0, ScoreRecord::query()->count());
+
+        $this->actingAs($this->student1)
+            ->post('/officer/deductions', [
+                'student_ids' => [$this->student2->id],
+                'category_id' => $this->deductCategory->id,
+                'score' => 1,
+                'applied_on' => now()->toDateString(),
+                'description' => '迟到',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('score_records', ['user_id' => $this->student2->id, 'score' => -1]);
+    }
+
+    public function test_review_personal_list_sorts_by_activity_date(): void
+    {
+        $this->makeApplication($this->student1, $this->schoolCategory, ['applied_on' => '2026-10-01']);
+        $this->makeApplication($this->student1, $this->schoolCategory, ['applied_on' => '2026-11-01']);
+        $this->makeApplication($this->student2, $this->schoolCategory, ['applied_on' => '2026-10-15']);
+
+        $dates = fn ($rows) => collect($rows)
+            ->pluck('applied_on')
+            ->map(fn ($value) => \Illuminate\Support\Carbon::parse($value)
+                ->timezone(config('app.timezone'))
+                ->toDateString())
+            ->values()
+            ->all();
+
+        $this->actingAs($this->admin)
+            ->get('/admin/review?tab=personal&status=all&sort=asc')
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('personal.data', 3)
+                ->where('personal.data', fn ($rows) => $dates($rows) === ['2026-10-01', '2026-10-15', '2026-11-01']));
+
+        $this->actingAs($this->admin)
+            ->get('/admin/review?tab=personal&status=all&sort=desc')
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('personal.data', 3)
+                ->where('personal.data', fn ($rows) => $dates($rows) === ['2026-11-01', '2026-10-15', '2026-10-01']));
+    }
+
+    private function makeActivity(User $teacher, ScoreCategory $category, string $title, float $score): Activity
+    {
+        return Activity::create([
+            'teacher_id' => $teacher->id,
+            'category_id' => $category->id,
+            'semester_id' => $this->semester->id,
+            'title' => $title,
+            'score' => $score,
+            'applied_on' => now()->toDateString(),
+            'status' => 'open',
+        ]);
+    }
+
+    private function makeApplication(User $student, ScoreCategory $category, array $attributes = []): ScoreApplication
+    {
+        return ScoreApplication::create(array_merge([
+            'user_id' => $student->id,
+            'category_id' => $category->id,
+            'semester_id' => $this->semester->id,
+            'activity_name' => '测试活动',
+            'applied_on' => now()->toDateString(),
+            'description' => '测试申请',
+            'score' => 4,
+            'status' => 'pending',
+        ], $attributes));
+    }
+
+    private function makeClass(string $name, string $grade): SchoolClass
+    {
+        return SchoolClass::create([
+            'college_id' => $this->college->id,
+            'major_id' => $this->major->id,
+            'name' => $name,
+            'grade' => $grade,
+            'is_active' => true,
+        ]);
+    }
+
+    private function makeUser(string $username, string $name, string $role, array $attributes = []): User
+    {
+        return User::create(array_merge([
+            'username' => $username,
+            'name' => $name,
+            'password' => 'secret123',
+            'role' => $role,
+            'is_active' => true,
+        ], $attributes));
+    }
+
+    private function makeStudent(string $studentId, string $name, SchoolClass $class): User
+    {
+        return $this->makeUser($studentId, $name, 'student', [
+            'student_id' => $studentId,
+            'college_id' => $this->college->id,
+            'college' => $this->college->name,
+            'major_id' => $this->major->id,
+            'class_id' => $class->id,
+            'class_name' => $class->name,
+            'grade' => $class->grade,
+        ]);
+    }
+}

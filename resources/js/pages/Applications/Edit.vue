@@ -33,6 +33,7 @@ const evidenceError = computed(
     () => form.errors.evidence || form.errors['evidence.0'] || form.errors.keep_evidence || '',
 );
 const willResubmit = computed(() => ['rejected', 'withdrawn'].includes(props.application.status));
+const activityLocked = computed(() => Boolean(props.application.activity_id));
 
 function previewUrl(file) {
     return `/applications/${props.application.id}/evidences/${file.id}/preview`;
@@ -89,11 +90,35 @@ function submit() {
 
                     <div class="mt-4 space-y-4">
                         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                            <Field label="活动名称" :error="form.errors.activity_name" required>
-                                <input v-model="form.activity_name" type="text" maxlength="200" class="input" />
+                            <Field
+                                label="活动名称"
+                                :error="form.errors.activity_name"
+                                required
+                                :hint="activityLocked ? '由辅导员发布的活动自动填写，不能修改' : ''"
+                            >
+                                <input
+                                    v-model="form.activity_name"
+                                    type="text"
+                                    maxlength="200"
+                                    class="input"
+                                    :readonly="activityLocked"
+                                    :class="activityLocked ? 'cursor-not-allowed bg-slate-50 text-slate-500' : ''"
+                                />
                             </Field>
-                            <Field label="申请日期" :error="form.errors.applied_on" required>
-                                <input v-model="form.applied_on" type="date" :max="today" class="input" />
+                            <Field
+                                label="申请日期"
+                                :error="form.errors.applied_on"
+                                required
+                                :hint="activityLocked ? '活动日期由辅导员设置' : ''"
+                            >
+                                <input
+                                    v-model="form.applied_on"
+                                    type="date"
+                                    :max="today"
+                                    class="input"
+                                    :disabled="activityLocked"
+                                    :class="activityLocked ? 'cursor-not-allowed bg-slate-50 text-slate-500' : ''"
+                                />
                             </Field>
                         </div>
 

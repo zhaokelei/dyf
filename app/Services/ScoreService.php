@@ -79,9 +79,11 @@ class ScoreService
         ScoreApplication $application,
         User $reviewer,
         float $finalScore,
-        ?string $comment = null
+        ?string $comment = null,
+        ?int $categoryId = null,
+        ?string $activityName = null
     ): void {
-        DB::transaction(function () use ($application, $reviewer, $finalScore, $comment) {
+        DB::transaction(function () use ($application, $reviewer, $finalScore, $comment, $categoryId, $activityName) {
             $application = ScoreApplication::lockForUpdate()->find($application->id);
 
             if (! $application || $application->status !== 'pending') {
@@ -90,7 +92,10 @@ class ScoreService
                 ]);
             }
 
-            $category = $application->category;
+            $category = $this->resolveCategory($application, $categoryId);
+            $name = $this->resolveActivityName($application, $activityName);
+            $oldCategoryId = (int) $application->category_id;
+            $oldName = $application->activity_name;
             $isVolunteer = $category->isVolunteer();
 
             if ($isVolunteer) {
@@ -117,6 +122,8 @@ class ScoreService
 
             $application->update([
                 'status' => 'approved',
+                'category_id' => $category->id,
+                'activity_name' => $name,
                 'final_score' => abs($finalScore),
                 'reviewer_id' => $reviewer->id,
                 'review_comment' => $comment,
@@ -125,13 +132,13 @@ class ScoreService
 
             ScoreRecord::create([
                 'user_id' => $application->user_id,
-                'category_id' => $application->category_id,
+                'category_id' => $category->id,
                 'semester_id' => $application->semester_id,
                 'score' => $signedScore,
                 'applied_on' => $application->applied_on?->toDateString() ?? now()->toDateString(),
                 'source_type' => 'personal',
                 'source_id' => $application->id,
-                'description' => $application->description,
+                'description' => $name ?: $application->description,
                 'created_by' => $reviewer->id,
             ]);
 
@@ -141,8 +148,38 @@ class ScoreService
 
             $this->audit($reviewer, 'approve_application', $application, [
                 'score' => $signedScore,
+                'old_category_id' => $oldCategoryId,
+                'new_category_id' => $category->id,
+                'old_activity_name' => $oldName,
+                'new_activity_name' => $name,
             ]);
         });
+    }
+
+    private function resolveCategory(ScoreApplication $application, ?int $categoryId): ScoreCategory
+    {
+        $category = $categoryId
+            ? ScoreCategory::query()->where('is_active', true)->find($categoryId)
+            : $application->category;
+
+        if (! $category) {
+            throw ValidationException::withMessages([
+                'category_id' => '所选类别不可用，请刷新页面后重试。',
+            ]);
+        }
+
+        return $category;
+    }
+
+    private function resolveActivityName(ScoreApplication $application, ?string $activityName): ?string
+    {
+        $name = trim((string) ($activityName ?? ''));
+
+        if ($name !== '') {
+            return mb_substr($name, 0, 200);
+        }
+
+        return $application->activity_name;
     }
 
     private function grantVolunteerBonus(
@@ -206,9 +243,11 @@ class ScoreService
         ScoreApplication $application,
         User $reviewer,
         float $finalScore,
-        ?string $comment = null
+        ?string $comment = null,
+        ?int $categoryId = null,
+        ?string $activityName = null
     ): void {
-        DB::transaction(function () use ($application, $reviewer, $finalScore, $comment) {
+        DB::transaction(function () use ($application, $reviewer, $finalScore, $comment, $categoryId, $activityName) {
             $application = ScoreApplication::lockForUpdate()->find($application->id);
 
             if (! $application || $application->status !== 'approved') {
@@ -217,13 +256,10 @@ class ScoreService
                 ]);
             }
 
-            $category = $application->category()->first();
-
-            if (! $category) {
-                throw ValidationException::withMessages([
-                    'category_id' => '申请类别不存在，无法修改核定分值。',
-                ]);
-            }
+            $category = $this->resolveCategory($application, $categoryId);
+            $name = $this->resolveActivityName($application, $activityName);
+            $oldCategoryId = (int) $application->category_id;
+            $oldName = $application->activity_name;
 
             if ($category->isVolunteer()) {
                 $finalScore = 0;
@@ -243,22 +279,28 @@ class ScoreService
                 ->first();
 
             if ($record) {
-                $record->update(['score' => $signedScore]);
+                $record->update([
+                    'category_id' => $category->id,
+                    'score' => $signedScore,
+                    'description' => $name ?: $record->description,
+                ]);
             } else {
                 ScoreRecord::create([
                     'user_id' => $application->user_id,
-                    'category_id' => $application->category_id,
+                    'category_id' => $category->id,
                     'semester_id' => $application->semester_id,
                     'score' => $signedScore,
                     'applied_on' => $application->applied_on?->toDateString() ?? now()->toDateString(),
                     'source_type' => 'personal',
                     'source_id' => $application->id,
-                    'description' => $application->description,
+                    'description' => $name ?: $application->description,
                     'created_by' => $reviewer->id,
                 ]);
             }
 
             $application->update([
+                'category_id' => $category->id,
+                'activity_name' => $name,
                 'final_score' => abs($finalScore),
                 'review_comment' => $comment,
             ]);
@@ -267,6 +309,10 @@ class ScoreService
                 'old_score' => $oldScore,
                 'new_score' => abs($finalScore),
                 'signed_score' => $signedScore,
+                'old_category_id' => $oldCategoryId,
+                'new_category_id' => $category->id,
+                'old_activity_name' => $oldName,
+                'new_activity_name' => $name,
             ]);
         });
     }
@@ -278,9 +324,11 @@ class ScoreService
         GroupApplication $application,
         User $reviewer,
         array $finalScores = [],
-        ?string $comment = null
+        ?string $comment = null,
+        ?int $categoryId = null,
+        ?string $title = null
     ): void {
-        DB::transaction(function () use ($application, $reviewer, $finalScores, $comment) {
+        DB::transaction(function () use ($application, $reviewer, $finalScores, $comment, $categoryId, $title) {
             $application = GroupApplication::lockForUpdate()->find($application->id);
 
             if (! $application || $application->status !== 'pending') {
@@ -289,7 +337,9 @@ class ScoreService
                 ]);
             }
 
-            $category = $application->category()->first();
+            $category = $categoryId
+                ? ScoreCategory::query()->where('is_active', true)->find($categoryId)
+                : $application->category()->first();
 
             if (! $category) {
                 throw ValidationException::withMessages([
@@ -311,6 +361,11 @@ class ScoreService
                 ]);
             }
 
+            $newTitle = trim((string) ($title ?? ''));
+            $newTitle = $newTitle !== '' ? $newTitle : $application->title;
+            $oldCategoryId = (int) $application->category_id;
+            $oldTitle = $application->title;
+
             foreach ($members as $member) {
                 $score = abs((float) ($finalScores[$member->id] ?? $member->score));
                 $signedScore = $category->isDeduct() ? -$score : $score;
@@ -319,7 +374,7 @@ class ScoreService
 
                 ScoreRecord::create([
                     'user_id' => $member->student_id,
-                    'category_id' => $application->category_id,
+                    'category_id' => $category->id,
                     'semester_id' => $application->semester_id,
                     'score' => $signedScore,
                     'applied_on' => $application->applied_on?->toDateString()
@@ -327,13 +382,15 @@ class ScoreService
                         ?? now()->toDateString(),
                     'source_type' => 'group',
                     'source_id' => $application->id,
-                    'description' => $application->title,
+                    'description' => $newTitle,
                     'created_by' => $reviewer->id,
                 ]);
             }
 
             $application->update([
                 'status' => 'approved',
+                'category_id' => $category->id,
+                'title' => $newTitle,
                 'reviewer_id' => $reviewer->id,
                 'review_comment' => $comment,
                 'reviewed_at' => now(),
@@ -341,6 +398,10 @@ class ScoreService
 
             $this->audit($reviewer, 'approve_group_application', $application, [
                 'member_count' => $members->count(),
+                'old_category_id' => $oldCategoryId,
+                'new_category_id' => $category->id,
+                'old_title' => $oldTitle,
+                'new_title' => $newTitle,
             ]);
         });
     }
