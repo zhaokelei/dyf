@@ -115,6 +115,42 @@ class OrganizationController extends Controller
         ]);
     }
 
+    public function officersIndex(Request $request): Response
+    {
+        $user = $request->user();
+        $classIds = $this->access->classIds($user);
+
+        $classes = SchoolClass::query()
+            ->with(['college:id,name', 'officers:id,name,username,student_id'])
+            ->when($classIds !== null, fn ($q) => $q->whereIn('id', $classIds))
+            ->orderBy('grade')
+            ->orderBy('name')
+            ->get()
+            ->map(fn (SchoolClass $class) => [
+                'id' => $class->id,
+                'name' => $class->name,
+                'grade' => $class->grade,
+                'college_name' => $class->college?->name,
+                'officers' => $class->officers->map(fn (User $officer) => [
+                    'id' => $officer->id,
+                    'name' => $officer->name,
+                    'student_id' => $officer->student_id,
+                    'title' => $officer->pivot->title,
+                ]),
+            ]);
+
+        $students = User::query()
+            ->where('role', 'student')
+            ->when($classIds !== null, fn ($q) => $q->whereIn('class_id', $classIds))
+            ->orderBy('name')
+            ->get(['id', 'name', 'student_id', 'class_id']);
+
+        return Inertia::render('Officers/Index', [
+            'classes' => $classes,
+            'students' => $students,
+        ]);
+    }
+
     public function storeCollege(Request $request): RedirectResponse
     {
         $data = $request->validate([

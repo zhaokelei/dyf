@@ -533,7 +533,20 @@ class AccessScope
 
     public function canAssignClassOfficer(User $user, SchoolClass $class): bool
     {
-        return $this->isSuper($user) || ($this->isCollegeAdmin($user) && $this->canAccessCollege($user, $class->college_id));
+        if ($this->isSuper($user)) {
+            return true;
+        }
+
+        if ($this->isCollegeAdmin($user)) {
+            return $this->canAccessCollege($user, $class->college_id);
+        }
+
+        // 辅导员可在其管辖班级内任命/撤销班干部
+        if ($this->isClassAdmin($user)) {
+            return $this->canAccessClass($user, $class->id);
+        }
+
+        return false;
     }
 
     public function restriction(User $user): array

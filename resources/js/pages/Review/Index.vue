@@ -1051,7 +1051,9 @@ function submitBulk() {
                         </div>
                     </template>
                     <div v-else class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-700">
-                        该申请来自辅导员发布的活动，只能由发布该活动的辅导员审核。
+                        {{ reviewTarget.activity_id
+                            ? '该申请来自辅导员发布的活动，可由发布该活动的辅导员、系统管理员、学院管理员或本班班干部审核。'
+                            : '你无权审核该申请。' }}
                     </div>
                 </template>
 

@@ -65,7 +65,8 @@
 - 审核页内嵌本班/范围内排行榜并导出（3 个工作表）
 - 扣分申诉审核：通过后自动撤销扣分；驳回需填写原因
 - 扣分录入：按当前管理范围选择学生，支持按姓名/学号搜索，可**批量选择多人**同时扣分
-- 辅导员发布活动时只能由发布人审核，其他管理角色只读
+- 辅导员发布的活动申请：发布辅导员、系统管理员、学院管理员、本班班干部可审核；其他辅导员只读
+- 辅导员可管理管辖班级的班干部（任命/撤销），班干部可审核本班申请
 
 **辅导员端**
 - 发布活动：名称、类别、分值、活动日期、截止日期、说明；本班学生申请，可停止申请
@@ -80,7 +81,7 @@
 ### 1.4 最近一轮需求（本次移交重点）
 
 1. **所有扣分页面支持批量选择学生扣分**（一次 1–300 人，逐人校验权限）
-2. **辅导员可单独发布活动**：名称与分值由辅导员设置，本班学生只能申请、不能填写分值，且只能由发布辅导员审核
+2. **辅导员可单独发布活动**：名称与分值由辅导员设置，本班学生只能申请、不能填写分值；审核由发布辅导员、系统管理员、学院管理员与申请学生本班班干部承担；学生自主申报仍由本班辅导员、系统管理员、学院管理员、本班班干部审核
 3. **所有审核可修改学生提交的活动归类与活动名称**（如校级改学院级），成绩记录与审计同步
 4. **所有审核筛选增加活动日期正序/倒序**（最新优先、最早优先）
 
@@ -206,7 +207,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `ScoreController.php` | 排行榜、排行榜导出、成绩管理、手工录入、扣分（支持批量 student_ids）、学生详情 |
 | `StatisticsController.php` | 数据统计 |
 | `UserController.php` | 用户 CRUD、启禁用、重置密码、导入、模板 |
-| `OrganizationController.php` | 学院/专业/班级、学院管理员、年级/班级辅导员、班干部授权 |
+| `OrganizationController.php` | 学院/专业/班级、学院管理员、年级/班级辅导员、班干部授权（含辅导员班干部管理页 `/admin/officers`） |
 | `CategoryController.php` | 德育类别 |
 | `SemesterController.php` | 学期创建、设为当前、删除 |
 | `AnnouncementController.php` | 公告 CRUD（含弹窗公告） |
@@ -277,6 +278,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `GroupApplications/Show.vue` | `/teacher/group-applications/{id}` | 教师查看集体申请 |
 | `Review/Index.vue` | `/admin/review`、`/officer/review` | 审核中心（三标签 + 班级筛选 + 活动日期排序 + 班内排行榜 + 批量扣分 + 审核改类别/名称 + 学生姓名弹窗明细） |
 | `Activities/Index.vue` | `/admin/activities` | 辅导员发布活动（列表、发布、停止申请） |
+| `Officers/Index.vue` | `/admin/officers` | 辅导员管理管辖班级班干部（任命/撤销，仅本班学生） |
 | `Review/GroupShow.vue` | `/admin/review/groups/{id}` | 集体申请审核详情 |
 | `Appeals/Index.vue` | `/appeals` | 学生申诉 |
 | `Appeals/AdminIndex.vue` | `/admin/appeals` | 申诉审核（含班级筛选） |
@@ -330,7 +332,15 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 
 **重要约定**：所有“列表可见”与“单条可操作”必须同时校验。列表用 `scope*`，详情/写操作再用 `can*`，避免只改前端筛选造成越权。
 
-**活动申请审核**：没有独立 `canReviewActivity`，由 `ReviewController::canReviewApplicationFor` 判断——`activity_id` 非空时仅发布活动的辅导员可审核；`admin`/`college_admin` 可见但只读；班干部端（`officerMode`）直接排除活动申请。删除时发布辅导员与系统管理员可操作。
+**活动申请审核矩阵**（`ReviewController::canReviewApplicationFor`）：
+
+| 申请来源 | 可审核者 | 说明 |
+| --- | --- | --- |
+| 辅导员发布的活动（`activity_id` 非空） | 发布该活动的辅导员、系统管理员、学院管理员（本学院学生）、申请学生所在班级的班干部 | 其他辅导员即使管辖同一学生也只能查看、无审核按钮；班干部端可见本班学生的活动申请 |
+| 学生自主申报（`activity_id` 为空） | 对应班级辅导员、系统管理员、学院管理员、该班被授权班干部 | 与既有行为一致 |
+
+- 班干部任命/撤销：`AccessScope::canAssignClassOfficer` 允许 `class_admin` 在其管辖班级内任命；入口 `/admin/officers`（侧栏“班干部管理”）。
+- 删除：活动申请仍只允许发布辅导员与系统管理员删除（班干部可审核不可删除）。
 
 ### 5.3 前端权限
 
@@ -667,7 +677,8 @@ users n─n (college, major, grade)（grade_admin_user）
   - 活动按 `scopeAccepting()` + 当前学期 + `AccessScope::classIds($activity->teacher)` 包含学生班级过滤；teacher 关系必须 `select('id','name','role')`，否则 `classIds` 拿不到 role 会返回空集。
   - `store` 对带 `activity_id` 的申请**服务端覆盖** `category_id/activity_name/score/applied_on`，忽略客户端分值并跳过类别上限校验；校验活动开放、未过截止、属于当前学期、属于本班、未重复申请。
   - 前端 `Applications/Create.vue`：活动卡片选择后类别按钮禁用、名称只读、日期禁用、分值只读并提示“活动分值由辅导员设置，不能修改”。
-- 审核权限：见 5.2“活动申请审核”；班干部端不展示活动申请。
+- 审核权限：见 5.2“活动申请审核矩阵”。班干部端可见本班学生的活动申请并可审核；其他辅导员对他人发布的活动只能查看。
+- 班干部任命：辅导员在 `/admin/officers` 为管辖班级任命/撤销班干部（`OrganizationController::officersIndex`、`assignClassOfficer`、`revokeClassOfficer`）。
 
 ### 7.14 本次需求 3：审核修改活动归类与名称
 
@@ -709,11 +720,13 @@ runtime/php/php.exe artisan test
 ```
 
 - 使用 SQLite/测试库（见 `phpunit.xml`）与 `RefreshDatabase`。
-- 最近一次全量：**161 passed / 1237 assertions**。
-- 本轮新增 `tests/Feature/ActivityBatchDeductionAndSortTest.php`（9 个测试）：
+- 最近一次全量：**163 passed / 1262 assertions**。
+- 本轮新增 `tests/Feature/ActivityBatchDeductionAndSortTest.php`：
   - 辅导员发布活动、类别含 NULL code 的校级/学院级（防回归）、志愿服务/扣分类别不可发布
   - 学生可见本班活动，服务端锁定篡改的类别/名称/分值/日期
-  - 活动申请仅发布辅导员可审核（其他辅导员/管理员 403）
+  - 活动申请审核矩阵：发布辅导员、系统管理员、学院管理员、本班班干部可审核；其他辅导员/其他班班干部 403
+  - 班干部端可见本班活动申请（`can_review=true`）
+  - 辅导员可在管辖班级任命/撤销班干部，越权班级 403
   - 审核改类别/名称同步成绩记录与审计
   - 批量扣分、越权整体回滚、班干部不能扣本人
   - 活动日期 asc/desc 排序（按 `app.timezone` 还原日期）
@@ -894,21 +907,23 @@ runtime/php/php.exe vendor/bin/pint
 - `app/Services/ScoreService.php`（审核/改分支持类别与名称）
 - `app/Models/Activity.php`（新增）、`app/Models/ScoreApplication.php`（activity 关系）
 - `database/migrations/2026_11_22_000001_create_activities_table.php`（新增）
-- `routes/web.php`（`role:class_admin` 活动路由）
+- `routes/web.php`（`role:class_admin` 活动路由、班干部管理页与班干部接口）
+- `app/Support/AccessScope.php`（活动审核矩阵、辅导员班干部任命权限）
 - `public/install.php`（requiredTables 含 `activities`）
 
 前端：
 - `resources/js/pages/Activities/Index.vue`（新增：活动发布页）
+- `resources/js/pages/Officers/Index.vue`（新增：辅导员班干部管理页）
 - `resources/js/pages/Applications/Create.vue`（活动卡片与锁定）
 - `resources/js/pages/Applications/Edit.vue`（活动申请编辑限制）
-- `resources/js/pages/Review/Index.vue`（批量扣分、改类别/名称、日期排序）
+- `resources/js/pages/Review/Index.vue`（批量扣分、改类别/名称、日期排序、只读提示文案）
 - `resources/js/pages/Review/GroupShow.vue`（活动申请只读提示）
 - `resources/js/components/ui/UserMultiPicker.vue`（新增：批量选人）
 - `resources/js/components/ui/SortToggle.vue`（新增：表头日期排序箭头）
-- `resources/js/layouts/AuthenticatedLayout.vue`（辅导员“发布活动”菜单）
+- `resources/js/layouts/AuthenticatedLayout.vue`（辅导员“发布活动”“班干部管理”菜单）
 
 测试与文档：
-- `tests/Feature/ActivityBatchDeductionAndSortTest.php`（新增，9 个测试）
+- `tests/Feature/ActivityBatchDeductionAndSortTest.php`（新增：活动审核矩阵、班干部任命、批量扣分、排序）
 - `tests/Feature/ReviewActionsAndStudentGroupsTest.php`（越权扣分断言更新）
-- `INSTALL.md`（验收清单 22–27）
+- `INSTALL.md`（验收清单 22–29）
 - `docs/HANDOFF.md`（本文件）

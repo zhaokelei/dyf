@@ -61,7 +61,7 @@ class ReviewController extends Controller
         $this->scopeReviewableApplications($personalQuery, $user, $officerMode);
 
         $personal = $personalQuery
-            ->with(['user:id,name,student_id,class_name,college,grade', 'category:id,name,code,type', 'activity:id,teacher_id,title', 'semester:id,name', 'reviewer:id,name', 'evidences:id,score_application_id,name,sort_order'])
+            ->with(['user:id,name,student_id,class_id,class_name,college,grade,role', 'category:id,name,code,type', 'activity:id,teacher_id,title', 'semester:id,name', 'reviewer:id,name', 'evidences:id,score_application_id,name,sort_order'])
             ->when($status !== 'all', fn ($q) => $q->where('status', $status))
             ->when($semesterId, fn ($q) => $q->where('semester_id', $semesterId))
             ->when($categoryId, fn ($q) => $q->where('category_id', $categoryId))
@@ -714,28 +714,42 @@ class ReviewController extends Controller
 
     private function canReviewApplicationFor(User $user, ScoreApplication $application, bool $officerMode): bool
     {
-        if ($application->activity_id) {
-            if ($officerMode) {
-                return false;
-            }
+        if ($officerMode) {
+            // 班干部：本班学生的申请（含辅导员发布的活动申请）可审核
+            return $this->access->canOfficerReviewStudent($user, $application->user);
+        }
 
+        if ($application->activity_id) {
+            // 辅导员发布的活动：发布辅导员、系统管理员、学院管理员、本班班干部可审核
             $teacherId = $application->relationLoaded('activity')
                 ? $application->activity?->teacher_id
                 : $application->activity()->value('teacher_id');
 
-            return (int) $teacherId === (int) $user->id;
+            if ((int) $teacherId === (int) $user->id) {
+                return true;
+            }
+
+            if ($this->access->isSuper($user)) {
+                return true;
+            }
+
+            if ($this->access->isCollegeAdmin($user)) {
+                return $this->access->canAccessStudent($user, $application->user);
+            }
+
+            // 其他辅导员即使管辖同一学生也不能审核别人发布的活动
+            return false;
         }
 
-        return $officerMode
-            ? $this->access->canOfficerReviewStudent($user, $application->user)
-            : $this->access->canAccessStudent($user, $application->user);
+        // 学生自主申报：系统管理员、学院管理员、对应班级辅导员均可审核
+        return $this->access->canAccessStudent($user, $application->user);
     }
 
     private function scopeReviewableApplications($query, User $user, bool $officerMode): void
     {
         if ($officerMode) {
+            // 班干部可见并可审核本班学生的全部申请（含辅导员发布的活动申请）
             $this->access->scopeOfficerApplications($query, $user);
-            $query->whereNull('activity_id');
 
             return;
         }
@@ -743,6 +757,7 @@ class ReviewController extends Controller
         $this->access->scopePersonalApplications($query, $user);
 
         if ($user->isClassAdmin()) {
+            // 辅导员：可见学生自主申请 + 自己发布的活动申请
             $query->where(function ($sub) use ($user) {
                 $sub->whereNull('activity_id')
                     ->orWhereHas('activity', fn ($a) => $a->where('teacher_id', $user->id));

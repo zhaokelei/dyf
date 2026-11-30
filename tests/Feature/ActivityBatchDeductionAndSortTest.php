@@ -176,32 +176,127 @@ class ActivityBatchDeductionAndSortTest extends TestCase
         $this->assertSame($activity->applied_on->toDateString(), $application->applied_on->toDateString());
     }
 
-    public function test_only_publishing_teacher_can_review_activity_application(): void
+    public function test_activity_application_review_matrix(): void
     {
         $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '辅导员发布活动', 3);
-        $application = $this->makeApplication($this->student1, $this->schoolCategory, [
+
+        $officerA = $this->makeStudent('2601009', '班干部甲', $this->classA);
+        DB::table('class_officer_user')->insert([
+            'user_id' => $officerA->id, 'class_id' => $this->classA->id, 'title' => '班长', 'granted_by' => $this->teacher->id,
+        ]);
+        $officerB = $this->makeStudent('2602009', '班干部乙', $this->classB);
+        DB::table('class_officer_user')->insert([
+            'user_id' => $officerB->id, 'class_id' => $this->classB->id, 'title' => '班长', 'granted_by' => $this->otherTeacher->id,
+        ]);
+        $collegeAdmin = $this->makeUser('CA2601', '学院管理员', 'college_admin', ['college_id' => $this->college->id]);
+        DB::table('college_admin_user')->insert([
+            'user_id' => $collegeAdmin->id,
+            'college_id' => $this->college->id,
+        ]);
+
+        $make = fn (User $student) => $this->makeApplication($student, $this->schoolCategory, [
             'activity_id' => $activity->id,
             'activity_name' => $activity->title,
             'score' => 3,
         ]);
 
+        // 其他辅导员（同班也无效，活动申请只认发布辅导员）→ 403
+        $app1 = $make($this->student1);
         $this->actingAs($this->otherTeacher)
-            ->put("/admin/applications/{$application->id}/approve", ['final_score' => 3])
+            ->put("/admin/applications/{$app1->id}/approve", ['final_score' => 3])
             ->assertForbidden();
 
-        $this->actingAs($this->admin)
-            ->put("/admin/applications/{$application->id}/approve", ['final_score' => 3])
+        // 其他班班干部 → 403
+        $this->actingAs($officerB)
+            ->put("/officer/applications/{$app1->id}/approve", ['final_score' => 3])
             ->assertForbidden();
 
-        $this->actingAs($this->teacher)
-            ->put("/admin/applications/{$application->id}/approve", ['final_score' => 3])
+        // 学院管理员可审核
+        $this->actingAs($collegeAdmin)
+            ->put("/admin/applications/{$app1->id}/approve", ['final_score' => 3])
             ->assertRedirect()
             ->assertSessionHasNoErrors();
+        $this->assertSame('approved', $app1->fresh()->status);
 
-        $this->assertSame('approved', $application->fresh()->status);
-        $this->assertDatabaseHas('score_records', [
-            'user_id' => $this->student1->id,
+        // 系统管理员可审核
+        $app2 = $make($this->student2);
+        $this->actingAs($this->admin)
+            ->put("/admin/applications/{$app2->id}/approve", ['final_score' => 3])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+        $this->assertSame('approved', $app2->fresh()->status);
+
+        // 本班班干部可审核
+        $student3 = $this->makeStudent('2601003', '学生丙', $this->classA);
+        $app3 = $make($student3);
+        $this->actingAs($officerA)
+            ->put("/officer/applications/{$app3->id}/approve", ['final_score' => 3])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+        $this->assertSame('approved', $app3->fresh()->status);
+
+        // 发布辅导员可审核
+        $student4 = $this->makeStudent('2601004', '学生丁', $this->classA);
+        $app4 = $make($student4);
+        $this->actingAs($this->teacher)
+            ->put("/admin/applications/{$app4->id}/approve", ['final_score' => 3])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+        $this->assertSame('approved', $app4->fresh()->status);
+    }
+
+    public function test_officer_review_page_shows_classmates_activity_applications(): void
+    {
+        $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '辅导员发布活动', 3);
+        $officerA = $this->makeStudent('2601009', '班干部甲', $this->classA);
+        DB::table('class_officer_user')->insert([
+            'user_id' => $officerA->id, 'class_id' => $this->classA->id, 'title' => '班长', 'granted_by' => $this->teacher->id,
+        ]);
+        $this->makeApplication($this->student1, $this->schoolCategory, [
+            'activity_id' => $activity->id,
+            'activity_name' => $activity->title,
             'score' => 3,
+        ]);
+
+        $this->actingAs($officerA)
+            ->get('/officer/review?status=all')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('personal.data.0.activity_id', $activity->id)
+                ->where('personal.data.0.can_review', true));
+    }
+
+    public function test_class_admin_can_assign_and_revoke_class_officer_in_own_class(): void
+    {
+        $this->actingAs($this->teacher)
+            ->post('/admin/organization/class-officers', [
+                'user_id' => $this->student1->id,
+                'class_id' => $this->classA->id,
+                'title' => '班长',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('class_officer_user', [
+            'user_id' => $this->student1->id,
+            'class_id' => $this->classA->id,
+        ]);
+
+        // 不能为该辅导员管辖外的班级任命
+        $this->actingAs($this->teacher)
+            ->post('/admin/organization/class-officers', [
+                'user_id' => $this->outsider->id,
+                'class_id' => $this->classB->id,
+                'title' => '班长',
+            ])
+            ->assertForbidden();
+
+        // 撤销
+        $this->actingAs($this->teacher)
+            ->delete("/admin/organization/class-officers/{$this->student1->id}/{$this->classA->id}")
+            ->assertRedirect();
+        $this->assertDatabaseMissing('class_officer_user', [
+            'user_id' => $this->student1->id,
+            'class_id' => $this->classA->id,
         ]);
     }
 

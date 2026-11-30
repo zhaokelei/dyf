@@ -5,7 +5,7 @@ import {
     AlertCircle, BarChart3, CalendarPlus, CalendarRange, ChartNoAxesColumnIncreasing, CheckCircle2,
     ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, ClipboardCheck, FileText,
     KeyRound, LayoutDashboard, LogOut, Maximize, Megaphone, Menu, Minimize, Palette,
-    PlusCircle, RefreshCw, School, ScrollText, Settings, ShieldAlert, Table2, Tags, Trophy, Users, X,
+    PlusCircle, RefreshCw, School, ScrollText, Settings, ShieldAlert, ShieldCheck, Table2, Tags, Trophy, Users, X,
 } from 'lucide-vue-next';
 
 const page = usePage();
@@ -91,6 +91,7 @@ const navItems = computed(() => {
             { label: '工作台', href: '/dashboard', icon: markRaw(LayoutDashboard) },
             { label: '审核中心', href: '/admin/review', icon: markRaw(ClipboardCheck) },
             { label: '发布活动', href: '/admin/activities', icon: markRaw(CalendarPlus) },
+            { label: '班干部管理', href: '/admin/officers', icon: markRaw(ShieldCheck) },
             { label: '扣分申诉', href: '/admin/appeals', icon: markRaw(ShieldAlert) },
             { label: '排行榜', href: '/leaderboard', icon: markRaw(Trophy) },
             { label: '成绩管理', href: '/admin/records', icon: markRaw(Table2) },

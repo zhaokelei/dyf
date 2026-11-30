@@ -146,6 +146,10 @@ Route::middleware('auth')->group(function () {
         Route::delete('/records/{record}', [ScoreController::class, 'destroyRecord'])->name('records.destroy');
         Route::delete('/records/{record}/force', [ScoreController::class, 'forceDestroyRecord'])->name('records.force-destroy');
         Route::get('/students/{student}', [ScoreController::class, 'studentDetail'])->name('students.show');
+
+        Route::get('/officers', [OrganizationController::class, 'officersIndex'])->name('officers.index');
+        Route::post('/organization/class-officers', [OrganizationController::class, 'assignClassOfficer'])->name('organization.class-officers.store');
+        Route::delete('/organization/class-officers/{user}/{schoolClass}', [OrganizationController::class, 'revokeClassOfficer'])->name('organization.class-officers.destroy');
     });
 
     Route::middleware('role:admin,college_admin')->prefix('admin')->group(function () {
@@ -163,8 +167,6 @@ Route::middleware('auth')->group(function () {
         Route::post('/organization/class-admins', [OrganizationController::class, 'assignClassAdmin'])->name('organization.class-admins.store');
         Route::post('/organization/class-admins/sync', [OrganizationController::class, 'syncClassAdmins'])->name('organization.class-admins.sync');
         Route::delete('/organization/class-admins/{user}/{schoolClass}', [OrganizationController::class, 'revokeClassAdmin'])->name('organization.class-admins.destroy');
-        Route::post('/organization/class-officers', [OrganizationController::class, 'assignClassOfficer'])->name('organization.class-officers.store');
-        Route::delete('/organization/class-officers/{user}/{schoolClass}', [OrganizationController::class, 'revokeClassOfficer'])->name('organization.class-officers.destroy');
     });
 
     Route::middleware('role:admin')->prefix('admin')->group(function () {
