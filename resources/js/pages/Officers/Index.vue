@@ -10,6 +10,7 @@ import Modal from '@/components/ui/Modal.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import Field from '@/components/ui/Field.vue';
 import Button from '@/components/ui/Button.vue';
+import Toggle from '@/components/ui/Toggle.vue';
 import UserPicker from '@/components/ui/UserPicker.vue';
 
 const props = defineProps({
@@ -57,6 +58,14 @@ function confirmRevoke() {
         onFinish: () => { actionLoading.value = false; revokeTarget.value = null; },
     });
 }
+
+function togglePersonalReview(item, officer, enabled) {
+    router.patch(
+        `/admin/organization/class-officers/${officer.id}/${item.id}/review-permission`,
+        { enabled },
+        { preserveScroll: true },
+    );
+}
 </script>
 
 <template>
@@ -66,7 +75,7 @@ function confirmRevoke() {
         <div class="space-y-6">
             <PageHeader
                 title="班干部管理"
-                description="为管辖班级任命或撤销班干部。班干部可进入「班干部审批」审核本班同学的申请（不能审核本人），并可被授权审核本班同学的辅导员发布活动申请。"
+                description="为管辖班级任命或撤销班干部。辅导员发布的活动申请班干部默认可审核；学生自主申报的普通申请需为班干部单独开启“审核普通申请”开关（可随时关闭）。"
             />
 
             <div class="grid gap-4 sm:grid-cols-3">
@@ -98,18 +107,34 @@ function confirmRevoke() {
                     </div>
 
                     <div class="mt-4">
-                        <div v-if="item.officers.length" class="flex flex-wrap gap-2">
-                            <span
+                        <div v-if="item.officers.length" class="flex flex-col gap-2">
+                            <div
                                 v-for="officer in item.officers"
                                 :key="`officer-${officer.id}`"
-                                class="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs text-amber-700"
+                                :data-officer-id="officer.id"
+                                class="flex flex-wrap items-center gap-3 rounded-xl border border-amber-100 bg-amber-50/60 px-3 py-2 text-xs text-amber-800"
                             >
-                                <ShieldCheck class="h-3.5 w-3.5" />
-                                {{ officer.name }} · {{ officer.title }}
-                                <button type="button" class="text-amber-400 hover:text-amber-700" @click="revokeTarget = { user: officer, class: item }">×</button>
-                            </span>
+                                <span class="inline-flex items-center gap-1">
+                                    <ShieldCheck class="h-3.5 w-3.5" />
+                                    {{ officer.name }} · {{ officer.title }}
+                                </span>
+                                <span class="inline-flex items-center gap-2 border-l border-amber-200 pl-3">
+                                    <span class="text-[11px] text-amber-600">审核普通申请</span>
+                                    <Toggle
+                                        :model-value="officer.can_review_personal"
+                                        @update:model-value="(value) => togglePersonalReview(item, officer, value)"
+                                    />
+                                    <span class="text-[11px]" :class="officer.can_review_personal ? 'text-emerald-600' : 'text-slate-400'">
+                                        {{ officer.can_review_personal ? '已开启' : '未开启' }}
+                                    </span>
+                                </span>
+                                <button type="button" class="ml-auto text-amber-400 hover:text-amber-700" @click="revokeTarget = { user: officer, class: item }">卸任</button>
+                            </div>
                         </div>
                         <p v-else class="text-xs text-slate-400">尚未任命班干部。</p>
+                        <p class="mt-3 text-[11px] leading-relaxed text-slate-400">
+                            辅导员发布的活动申请，班干部默认可审核；学生自主申报的普通申请需单独开启“审核普通申请”开关。
+                        </p>
                     </div>
                 </Card>
             </div>

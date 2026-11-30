@@ -211,6 +211,7 @@ class ClassOfficerTest extends TestCase
             'user_id' => $student->id,
             'class_id' => $class->id,
             'title' => '班长',
+            'can_review_personal' => true,
             'granted_by' => $this->admin->id,
             'created_at' => now(),
             'updated_at' => now(),

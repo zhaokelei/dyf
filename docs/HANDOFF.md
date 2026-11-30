@@ -36,7 +36,7 @@
 
 另有两类“附加身份”（不改变主角色）：
 
-- **班干部**：仍是 `student`，通过 `class_officer_user` 授权；可审核同班同学（不能审核本人）的申请、查看本班集体申请（只读）、为本班同学扣分。
+- **班干部**：仍是 `student`，通过 `class_officer_user` 授权；可查看本班集体申请（只读）、为本班同学扣分。审核权限：辅导员发布的活动申请默认可审核；学生自主申报的普通申请需辅导员为该班干部开启 `can_review_personal` 开关后方可审核（默认关闭）。均不能审核本人。
 - **年级辅导员授权**：通过 `grade_admin_user` 给 `class_admin` 增加“学院 + 专业 + 年级”范围，与其直接班级授权取并集。
 
 ### 1.3 已实现功能总览
@@ -66,7 +66,7 @@
 - 扣分申诉审核：通过后自动撤销扣分；驳回需填写原因
 - 扣分录入：按当前管理范围选择学生，支持按姓名/学号搜索，可**批量选择多人**同时扣分
 - 辅导员发布的活动申请：发布辅导员、系统管理员、学院管理员、本班班干部可审核；其他辅导员只读
-- 辅导员可管理管辖班级的班干部（任命/撤销），班干部可审核本班申请
+- 辅导员可管理管辖班级的班干部（任命/撤销），并单独开关其“审核普通申请”权限（活动申请默认可审核）
 
 **辅导员端**
 - 发布活动：名称、类别、分值、活动日期、截止日期、说明；本班学生申请，可停止申请
@@ -81,7 +81,7 @@
 ### 1.4 最近一轮需求（本次移交重点）
 
 1. **所有扣分页面支持批量选择学生扣分**（一次 1–300 人，逐人校验权限）
-2. **辅导员可单独发布活动**：名称与分值由辅导员设置，本班学生只能申请、不能填写分值；审核由发布辅导员、系统管理员、学院管理员与申请学生本班班干部承担；学生自主申报仍由本班辅导员、系统管理员、学院管理员、本班班干部审核
+2. **辅导员可单独发布活动**：名称与分值由辅导员设置，本班学生只能申请、不能填写分值；审核由发布辅导员、系统管理员、学院管理员与申请学生本班班干部承担（活动申请班干部默认可审核）；学生自主申报由本班辅导员、系统管理员、学院管理员及已开启普通申请审核权限的本班班干部审核
 3. **所有审核可修改学生提交的活动归类与活动名称**（如校级改学院级），成绩记录与审计同步
 4. **所有审核筛选增加活动日期正序/倒序**（最新优先、最早优先）
 
@@ -337,7 +337,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | 申请来源 | 可审核者 | 说明 |
 | --- | --- | --- |
 | 辅导员发布的活动（`activity_id` 非空） | 发布该活动的辅导员、系统管理员、学院管理员（本学院学生）、申请学生所在班级的班干部 | 其他辅导员即使管辖同一学生也只能查看、无审核按钮；班干部端可见本班学生的活动申请 |
-| 学生自主申报（`activity_id` 为空） | 对应班级辅导员、系统管理员、学院管理员、该班被授权班干部 | 与既有行为一致 |
+| 学生自主申报（`activity_id` 为空） | 对应班级辅导员、系统管理员、学院管理员、该班**已开启普通申请审核权限**的班干部 | 班干部默认只能审核辅导员发布的活动申请；普通申请需辅导员在 `/admin/officers` 开启 `can_review_personal`，未开启时列表只显示活动申请 |
 
 - 班干部任命/撤销：`AccessScope::canAssignClassOfficer` 允许 `class_admin` 在其管辖班级内任命；入口 `/admin/officers`（侧栏“班干部管理”）。
 - 删除：活动申请仍只允许发布辅导员与系统管理员删除（班干部可审核不可删除）。
@@ -394,7 +394,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `college_admin_user` | `id`、`user_id`、`college_id`、`granted_by`、timestamps | 学院管理员授权；唯一 `(user_id, college_id)` |
 | `class_admin_user` | `id`、`user_id`、`class_id`、`granted_by`、timestamps | 辅导员直接班级授权；唯一 `(user_id, class_id)` |
 | `grade_admin_user` | `id`、`user_id`、`college_id`、`major_id`、`grade`、`granted_by`、timestamps | 辅导员年级授权；唯一 `(user_id, college_id, major_id, grade)` |
-| `class_officer_user` | `id`、`user_id`、`class_id`、`title`、`granted_by`、timestamps | 班干部授权；唯一 `(user_id, class_id)` |
+| `class_officer_user` | `id`、`user_id`、`class_id`、`title`、`can_review_personal`、`granted_by`、timestamps | 班干部授权；`can_review_personal` 控制是否可审核普通申请（默认 false）；唯一 `(user_id, class_id)` |
 
 ### 6.2 学期、类别与设置
 
@@ -679,6 +679,7 @@ users n─n (college, major, grade)（grade_admin_user）
   - 前端 `Applications/Create.vue`：活动卡片选择后类别按钮禁用、名称只读、日期禁用、分值只读并提示“活动分值由辅导员设置，不能修改”。
 - 审核权限：见 5.2“活动申请审核矩阵”。班干部端可见本班学生的活动申请并可审核；其他辅导员对他人发布的活动只能查看。
 - 班干部任命：辅导员在 `/admin/officers` 为管辖班级任命/撤销班干部（`OrganizationController::officersIndex`、`assignClassOfficer`、`revokeClassOfficer`）。
+- 班干部普通申请审核权限：`class_officer_user.can_review_personal`（迁移 `2026_11_30_000001`，默认 false）。辅导员通过 `toggleOfficerPersonalReview`（`PATCH /admin/organization/class-officers/{user}/{class}/review-permission`）开关。`AccessScope::canOfficerReviewPersonal` / `officerCanReviewPersonal` 判定；未开启时 `scopeReviewableApplications` 在班干部端只保留活动申请（`whereNotNull('activity_id')`）。
 
 ### 7.14 本次需求 3：审核修改活动归类与名称
 
@@ -720,12 +721,14 @@ runtime/php/php.exe artisan test
 ```
 
 - 使用 SQLite/测试库（见 `phpunit.xml`）与 `RefreshDatabase`。
-- 最近一次全量：**163 passed / 1262 assertions**。
+- 最近一次全量：**165 passed / 1305 assertions**。
 - 本轮新增 `tests/Feature/ActivityBatchDeductionAndSortTest.php`：
   - 辅导员发布活动、类别含 NULL code 的校级/学院级（防回归）、志愿服务/扣分类别不可发布
   - 学生可见本班活动，服务端锁定篡改的类别/名称/分值/日期
   - 活动申请审核矩阵：发布辅导员、系统管理员、学院管理员、本班班干部可审核；其他辅导员/其他班班干部 403
   - 班干部端可见本班活动申请（`can_review=true`）
+  - 班干部审核普通申请需辅导员开启权限：默认列表不显示普通申请、直接审核 403；开启后可审核，关闭后再次 403
+  - 无普通权限的班干部仍可审核本班活动申请
   - 辅导员可在管辖班级任命/撤销班干部，越权班级 403
   - 审核改类别/名称同步成绩记录与审计
   - 批量扣分、越权整体回滚、班干部不能扣本人
@@ -907,6 +910,7 @@ runtime/php/php.exe vendor/bin/pint
 - `app/Services/ScoreService.php`（审核/改分支持类别与名称）
 - `app/Models/Activity.php`（新增）、`app/Models/ScoreApplication.php`（activity 关系）
 - `database/migrations/2026_11_22_000001_create_activities_table.php`（新增）
+- `database/migrations/2026_11_30_000001_add_can_review_personal_to_class_officer_user.php`（新增：班干部普通申请审核开关）
 - `routes/web.php`（`role:class_admin` 活动路由、班干部管理页与班干部接口）
 - `app/Support/AccessScope.php`（活动审核矩阵、辅导员班干部任命权限）
 - `public/install.php`（requiredTables 含 `activities`）

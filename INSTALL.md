@@ -196,7 +196,7 @@ php artisan migrate:status
 php artisan tinker --execute="echo count(DB::select('SHOW TABLES'));"
 
 # 2.1) 辅导员活动表与申请关联列必须存在
-php artisan tinker --execute="echo 'activities: '.(Schema::hasTable('activities')?'ok':'missing').PHP_EOL; echo 'activity_id: '.(Schema::hasColumn('score_applications','activity_id')?'ok':'missing').PHP_EOL;"
+php artisan tinker --execute="echo 'activities: '.(Schema::hasTable('activities')?'ok':'missing').PHP_EOL; echo 'activity_id: '.(Schema::hasColumn('score_applications','activity_id')?'ok':'missing').PHP_EOL; echo 'officer_perm: '.(Schema::hasColumn('class_officer_user','can_review_personal')?'ok':'missing').PHP_EOL;"
 
 # 3) 学生集体申请相关表必须存在
 php artisan tinker --execute="foreach (['group_applications','group_application_members','group_application_evidences'] as \$t) { echo \$t.': '.(\Illuminate\Support\Facades\Schema::hasTable(\$t) ? 'ok' : 'missing').PHP_EOL; }"
@@ -242,7 +242,7 @@ curl -I https://你的域名/login
 26. 审核页可通过/修改时变更学生提交的类别与活动名称（例如校级活动改为学院级活动），已通过的申请可再次修改核定类别/名称/分值；申请、成绩记录与审计日志（变更前后类别与名称）同步更新。
 27. 个人申请、集体申请、手工录入列表的“活动日期/上报日期”表头右侧有上下箭头，点击在“最新优先/最早优先”间切换（缺活动日期时取上报日期）；执行筛选后箭头仍可用且保留当前筛选条件；手机端在筛选区提供“日期最新优先/日期最早优先”按钮。集体申请列表的提交时间列统一为活动日期，个人与集体均显示“活动日期 + 提交时间（精确到分钟）”。
 28. 所有扣分录入支持批量选择学生（一次 1–300 人）：按姓名/学号搜索、全选、逐人勾选；提交后逐人做权限校验，任一学生越权则整体不落库并提示，成功时提示“已为 X 名学生各扣减 N 分”，每人一条成绩记录与审计。
-29. 辅导员在 `/admin/officers`（侧栏“班干部管理”）可为管辖班级任命/撤销班干部：仅能选择本班学生、可设职务，撤销后其学生身份与申请功能不受影响；辅导员不能操作管辖外班级（返回 403）；被任命的班干部登录后可在“班干部审批”审核本班同学的申请。
+29. 辅导员在 `/admin/officers`（侧栏“班干部管理”）可为管辖班级任命/撤销班干部：仅能选择本班学生、可设职务，撤销后其学生身份与申请功能不受影响；辅导员不能操作管辖外班级（返回 403）。班干部**默认可审核辅导员发布的活动申请**；审核学生自主申报的普通申请需辅导员在班干部条目上单独开启“审核普通申请”开关（默认关闭，可随时关闭），关闭后普通申请不出现在其班干部审批页。
 
 ### 3.7 安装状态与重装规则
 

@@ -715,8 +715,10 @@ class ReviewController extends Controller
     private function canReviewApplicationFor(User $user, ScoreApplication $application, bool $officerMode): bool
     {
         if ($officerMode) {
-            // 班干部：本班学生的申请（含辅导员发布的活动申请）可审核
-            return $this->access->canOfficerReviewStudent($user, $application->user);
+            // 班干部：辅导员发布的活动申请默认可审核；普通申请需辅导员开启审核权限
+            return $application->activity_id
+                ? $this->access->canOfficerReviewStudent($user, $application->user)
+                : $this->access->canOfficerReviewPersonal($user, $application->user);
         }
 
         if ($application->activity_id) {
@@ -748,8 +750,12 @@ class ReviewController extends Controller
     private function scopeReviewableApplications($query, User $user, bool $officerMode): void
     {
         if ($officerMode) {
-            // 班干部可见并可审核本班学生的全部申请（含辅导员发布的活动申请）
+            // 班干部可见本班学生的申请；无普通申请审核权限时只显示活动申请
             $this->access->scopeOfficerApplications($query, $user);
+
+            if (! $this->access->officerCanReviewPersonal($user)) {
+                $query->whereNotNull('activity_id');
+            }
 
             return;
         }

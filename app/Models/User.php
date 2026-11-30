@@ -107,7 +107,7 @@ class User extends Authenticatable
     public function officerClasses()
     {
         return $this->belongsToMany(SchoolClass::class, 'class_officer_user', 'user_id', 'class_id')
-            ->withPivot(['title', 'granted_by'])
+            ->withPivot(['title', 'granted_by', 'can_review_personal'])
             ->withTimestamps();
     }
 

@@ -417,7 +417,7 @@ function submitBulk() {
         <PageHeader
             :title="isOfficer ? '班干部审批' : '审核中心'"
             :description="isOfficer
-                ? `审核本班同学的个人申请，查看本班集体申请与手工录入记录${officerClasses.length ? ' · ' + officerClasses.join('、') : ''}`
+                ? `审核本班同学的申请，查看本班集体申请与手工录入记录${officerClasses.length ? ' · ' + officerClasses.join('、') : ''}（辅导员发布的活动默认可审核；普通申请需辅导员开启审核权限）`
                 : '统一审核学生个人申请、教师集体申请与手工录入记录'"
         >
             <template #actions>

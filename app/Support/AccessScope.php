@@ -531,6 +531,46 @@ class AccessScope
             && in_array((int) $student->class_id, $this->officerClassIds($user), true);
     }
 
+    /**
+     * Classes where the officer has been granted permission to review ordinary (self-applied) applications.
+     *
+     * @return array<int>
+     */
+    public function officerPersonalReviewClassIds(User $user): array
+    {
+        if (! $user->isStudent()) {
+            return [];
+        }
+
+        return DB::table('class_officer_user')
+            ->where('user_id', $user->id)
+            ->where('can_review_personal', true)
+            ->pluck('class_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Whether the officer may review ordinary (non-activity) applications at all.
+     */
+    public function officerCanReviewPersonal(User $user): bool
+    {
+        return $this->officerPersonalReviewClassIds($user) !== [];
+    }
+
+    /**
+     * Whether the officer may review a specific student's ordinary application.
+     */
+    public function canOfficerReviewPersonal(User $user, User $student): bool
+    {
+        return $student->role === 'student'
+            && $student->id !== $user->id
+            && $student->class_id !== null
+            && in_array((int) $student->class_id, $this->officerPersonalReviewClassIds($user), true);
+    }
+
     public function canAssignClassOfficer(User $user, SchoolClass $class): bool
     {
         if ($this->isSuper($user)) {

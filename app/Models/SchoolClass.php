@@ -48,7 +48,7 @@ class SchoolClass extends Model
     public function officers()
     {
         return $this->belongsToMany(User::class, 'class_officer_user', 'class_id', 'user_id')
-            ->withPivot(['title', 'granted_by'])
+            ->withPivot(['title', 'granted_by', 'can_review_personal'])
             ->withTimestamps();
     }
 

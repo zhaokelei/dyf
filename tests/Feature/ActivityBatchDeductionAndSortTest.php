@@ -266,6 +266,83 @@ class ActivityBatchDeductionAndSortTest extends TestCase
                 ->where('personal.data.0.can_review', true));
     }
 
+    public function test_officer_needs_permission_to_review_ordinary_applications(): void
+    {
+        $officerA = $this->makeStudent('2601009', '班干部甲', $this->classA);
+        DB::table('class_officer_user')->insert([
+            'user_id' => $officerA->id, 'class_id' => $this->classA->id, 'title' => '班长',
+            'granted_by' => $this->teacher->id, 'can_review_personal' => false,
+        ]);
+        $app = $this->makeApplication($this->student1, $this->schoolCategory, ['score' => 4]);
+
+        // 默认看不到普通申请，直接审核返回 403
+        $this->actingAs($officerA)->get('/officer/review?status=all')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('personal.total', 0));
+        $this->actingAs($officerA)
+            ->put("/officer/applications/{$app->id}/approve", ['final_score' => 4])
+            ->assertForbidden();
+
+        // 辅导员开启普通申请审核权限
+        $this->actingAs($this->teacher)
+            ->patch("/admin/organization/class-officers/{$officerA->id}/{$this->classA->id}/review-permission", ['enabled' => true])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('class_officer_user', [
+            'user_id' => $officerA->id, 'class_id' => $this->classA->id, 'can_review_personal' => true,
+        ]);
+
+        // 开启后可见并可审核
+        $this->actingAs($officerA)->get('/officer/review?status=all')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('personal.data.0.can_review', true));
+        $this->actingAs($officerA)
+            ->put("/officer/applications/{$app->id}/approve", ['final_score' => 4])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+        $this->assertSame('approved', $app->fresh()->status);
+
+        // 关闭后新的普通申请不可审核
+        $app2 = $this->makeApplication($this->student2, $this->schoolCategory, ['score' => 4]);
+        $this->actingAs($this->teacher)
+            ->patch("/admin/organization/class-officers/{$officerA->id}/{$this->classA->id}/review-permission", ['enabled' => false])
+            ->assertRedirect();
+        $this->actingAs($officerA)
+            ->put("/officer/applications/{$app2->id}/approve", ['final_score' => 4])
+            ->assertForbidden();
+    }
+
+    public function test_officer_can_review_activity_application_without_personal_permission(): void
+    {
+        $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '辅导员发布活动', 3);
+        $officerA = $this->makeStudent('2601009', '班干部甲', $this->classA);
+        DB::table('class_officer_user')->insert([
+            'user_id' => $officerA->id, 'class_id' => $this->classA->id, 'title' => '班长',
+            'granted_by' => $this->teacher->id, 'can_review_personal' => false,
+        ]);
+
+        $activityApp = $this->makeApplication($this->student1, $this->schoolCategory, [
+            'activity_id' => $activity->id,
+            'activity_name' => $activity->title,
+            'score' => 3,
+        ]);
+        // 同时存在一条普通申请，应被过滤掉
+        $this->makeApplication($this->student2, $this->schoolCategory, ['score' => 4]);
+
+        $this->actingAs($officerA)->get('/officer/review?status=all')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('personal.total', 1)
+                ->where('personal.data.0.activity_id', $activity->id)
+                ->where('personal.data.0.can_review', true));
+
+        $this->actingAs($officerA)
+            ->put("/officer/applications/{$activityApp->id}/approve", ['final_score' => 3])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+        $this->assertSame('approved', $activityApp->fresh()->status);
+    }
+
     public function test_class_admin_can_assign_and_revoke_class_officer_in_own_class(): void
     {
         $this->actingAs($this->teacher)

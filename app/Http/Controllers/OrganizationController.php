@@ -12,6 +12,7 @@ use App\Support\AccessScope;
 use App\Support\ClassNaming;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -136,6 +137,7 @@ class OrganizationController extends Controller
                     'name' => $officer->name,
                     'student_id' => $officer->student_id,
                     'title' => $officer->pivot->title,
+                    'can_review_personal' => (bool) $officer->pivot->can_review_personal,
                 ]),
             ]);
 
@@ -666,5 +668,39 @@ class OrganizationController extends Controller
         ]);
 
         return back()->with('success', '班干部任命已撤销。');
+    }
+
+    public function toggleOfficerPersonalReview(Request $request, User $user, SchoolClass $schoolClass): RedirectResponse
+    {
+        abort_unless($this->access->canAssignClassOfficer($request->user(), $schoolClass), 403);
+
+        $exists = DB::table('class_officer_user')
+            ->where('user_id', $user->id)
+            ->where('class_id', $schoolClass->id)
+            ->exists();
+
+        abort_unless($exists, 404, '该用户不是本班班干部。');
+
+        $enabled = $request->boolean('enabled');
+
+        DB::table('class_officer_user')
+            ->where('user_id', $user->id)
+            ->where('class_id', $schoolClass->id)
+            ->update([
+                'can_review_personal' => $enabled,
+                'updated_at' => now(),
+            ]);
+
+        $this->scores->audit($request->user(), 'toggle_officer_personal_review', $user, [
+            'class' => $schoolClass->name,
+            'enabled' => $enabled,
+        ]);
+
+        return back()->with(
+            'success',
+            $enabled
+                ? "已开启 {$user->name} 审核 {$schoolClass->name} 普通申请的权限。"
+                : "已关闭 {$user->name} 审核 {$schoolClass->name} 普通申请的权限。"
+        );
     }
 }

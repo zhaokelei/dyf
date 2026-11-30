@@ -150,6 +150,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/officers', [OrganizationController::class, 'officersIndex'])->name('officers.index');
         Route::post('/organization/class-officers', [OrganizationController::class, 'assignClassOfficer'])->name('organization.class-officers.store');
         Route::delete('/organization/class-officers/{user}/{schoolClass}', [OrganizationController::class, 'revokeClassOfficer'])->name('organization.class-officers.destroy');
+        Route::patch('/organization/class-officers/{user}/{schoolClass}/review-permission', [OrganizationController::class, 'toggleOfficerPersonalReview'])->name('organization.class-officers.review-permission');
     });
 
     Route::middleware('role:admin,college_admin')->prefix('admin')->group(function () {
