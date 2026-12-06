@@ -4,12 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Models\Activity;
 use App\Models\SchoolClass;
+use App\Models\ScoreApplication;
 use App\Models\ScoreCategory;
+use App\Models\ScoreRecord;
 use App\Models\Semester;
 use App\Services\ScoreService;
 use App\Support\AccessScope;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -141,5 +144,114 @@ class ActivityController extends Controller
             'success',
             $activity->status === 'open' ? '活动已重新开放申请。' : '活动已停止申请，已提交的申请仍可审核。'
         );
+    }
+
+    public function show(Request $request, Activity $activity): Response
+    {
+        $user = $request->user();
+        abort_unless($user->isClassAdmin(), 403, '只有辅导员可以管理活动。');
+        abort_unless((int) $activity->teacher_id === (int) $user->id, 403, '只能查看自己发布的活动。');
+
+        $activity->load(['category:id,name,type', 'semester:id,name']);
+
+        $statusCounts = ScoreApplication::query()
+            ->where('activity_id', $activity->id)
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $applications = $activity->applications()
+            ->with([
+                'user:id,name,student_id,class_id,class_name,college,grade,role',
+                'category:id,name,type',
+                'reviewer:id,name',
+            ])
+            ->orderByRaw('COALESCE(applied_on, DATE(created_at)) desc')
+            ->orderByDesc('id')
+            ->paginate(20, ['*'], 'applications_page')
+            ->withQueryString();
+
+        return Inertia::render('Activities/Show', [
+            'activity' => $activity,
+            'applications' => $applications,
+            'statusCounts' => [
+                'total' => (int) $statusCounts->sum(),
+                'pending' => (int) ($statusCounts['pending'] ?? 0),
+                'approved' => (int) ($statusCounts['approved'] ?? 0),
+                'rejected' => (int) ($statusCounts['rejected'] ?? 0),
+                'withdrawn' => (int) ($statusCounts['withdrawn'] ?? 0),
+            ],
+            'today' => now()->toDateString(),
+        ]);
+    }
+
+    public function update(Request $request, Activity $activity): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user->isClassAdmin(), 403, '只有辅导员可以管理活动。');
+        abort_unless((int) $activity->teacher_id === (int) $user->id, 403, '只能管理自己发布的活动。');
+
+        $data = $request->validate([
+            'title' => ['required', 'string', 'max:200'],
+        ], [], [
+            'title' => '活动名称',
+        ]);
+
+        $oldTitle = $activity->title;
+        $newTitle = trim($data['title']);
+
+        if ($oldTitle === $newTitle) {
+            return back()->with('success', '活动名称未变化。');
+        }
+
+        DB::transaction(function () use ($activity, $newTitle, $oldTitle) {
+            $activity->update(['title' => $newTitle]);
+
+            $applicationIds = $activity->applications()->pluck('id');
+
+            if ($applicationIds->isNotEmpty()) {
+                ScoreApplication::query()
+                    ->whereIn('id', $applicationIds)
+                    ->update(['activity_name' => $newTitle]);
+
+                ScoreRecord::query()
+                    ->where('source_type', 'personal')
+                    ->whereIn('source_id', $applicationIds)
+                    ->update(['description' => $newTitle]);
+            }
+        });
+
+        $this->scores->audit($user, 'rename_activity', $activity, [
+            'old_title' => $oldTitle,
+            'new_title' => $newTitle,
+        ]);
+
+        return back()->with('success', '活动名称已更新，相关申请与成绩记录已同步。');
+    }
+
+    public function destroy(Request $request, Activity $activity): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user->isClassAdmin(), 403, '只有辅导员可以管理活动。');
+        abort_unless((int) $activity->teacher_id === (int) $user->id, 403, '只能管理自己发布的活动。');
+
+        $title = $activity->title;
+        $applications = $activity->applications()->count();
+
+        DB::transaction(function () use ($activity) {
+            // activity_id 由外键 nullOnDelete 置空，已提交的申请与成绩记录保留
+            $activity->delete();
+        });
+
+        $this->scores->audit($user, 'delete_activity', $activity, [
+            'title' => $title,
+            'applications' => $applications,
+        ]);
+
+        return redirect()
+            ->route('activities.index')
+            ->with('success', $applications > 0
+                ? "活动已删除，{$applications} 条申请已保留为普通自主申请。"
+                : '活动已删除。');
     }
 }

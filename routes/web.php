@@ -90,6 +90,9 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:class_admin')->prefix('admin')->group(function () {
         Route::get('/activities', [ActivityController::class, 'index'])->name('activities.index');
         Route::post('/activities', [ActivityController::class, 'store'])->name('activities.store');
+        Route::get('/activities/{activity}', [ActivityController::class, 'show'])->name('activities.show');
+        Route::put('/activities/{activity}', [ActivityController::class, 'update'])->name('activities.update');
+        Route::delete('/activities/{activity}', [ActivityController::class, 'destroy'])->name('activities.destroy');
         Route::post('/activities/{activity}/toggle', [ActivityController::class, 'toggle'])->name('activities.toggle');
     });
 

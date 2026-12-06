@@ -507,6 +507,118 @@ class ActivityBatchDeductionAndSortTest extends TestCase
                 ->where('personal.data', fn ($rows) => $dates($rows) === ['2026-11-01', '2026-10-15', '2026-10-01']));
     }
 
+    public function test_class_admin_can_rename_activity_and_syncs_applications_and_records(): void
+    {
+        $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '旧活动名称', 3);
+        $application = $this->makeApplication($this->student1, $this->schoolCategory, [
+            'activity_id' => $activity->id,
+            'activity_name' => '旧活动名称',
+            'score' => 3,
+            'status' => 'approved',
+        ]);
+        ScoreRecord::create([
+            'user_id' => $this->student1->id,
+            'category_id' => $this->schoolCategory->id,
+            'semester_id' => $this->semester->id,
+            'score' => 3,
+            'applied_on' => now()->toDateString(),
+            'source_type' => 'personal',
+            'source_id' => $application->id,
+            'description' => '旧活动名称',
+            'created_by' => $this->teacher->id,
+        ]);
+
+        // 其他辅导员不能改名
+        $this->actingAs($this->otherTeacher)
+            ->put("/admin/activities/{$activity->id}", ['title' => '被篡改'])
+            ->assertForbidden();
+
+        $this->actingAs($this->teacher)
+            ->put("/admin/activities/{$activity->id}", ['title' => '新活动名称'])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('新活动名称', $activity->fresh()->title);
+        $this->assertSame('新活动名称', $application->fresh()->activity_name);
+        $this->assertDatabaseHas('score_records', [
+            'source_type' => 'personal',
+            'source_id' => $application->id,
+            'description' => '新活动名称',
+        ]);
+    }
+
+    public function test_class_admin_can_delete_activity_and_applications_are_kept(): void
+    {
+        $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '待删除活动', 3);
+        $application = $this->makeApplication($this->student1, $this->schoolCategory, [
+            'activity_id' => $activity->id,
+            'activity_name' => '待删除活动',
+            'score' => 3,
+        ]);
+
+        $this->actingAs($this->otherTeacher)
+            ->delete("/admin/activities/{$activity->id}")
+            ->assertForbidden();
+
+        $this->actingAs($this->teacher)
+            ->delete("/admin/activities/{$activity->id}")
+            ->assertRedirect(route('activities.index'));
+
+        $this->assertDatabaseMissing('activities', ['id' => $activity->id]);
+        $application->refresh();
+        $this->assertNull($application->activity_id);
+        $this->assertSame('待删除活动', $application->activity_name);
+    }
+
+    public function test_activity_detail_page_lists_applicants(): void
+    {
+        $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '详情活动', 3);
+        $application = $this->makeApplication($this->student1, $this->schoolCategory, [
+            'activity_id' => $activity->id,
+            'activity_name' => '详情活动',
+            'score' => 3,
+        ]);
+
+        $this->actingAs($this->teacher)
+            ->get("/admin/activities/{$activity->id}")
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Activities/Show')
+                ->where('activity.id', $activity->id)
+                ->where('statusCounts.total', 1)
+                ->where('applications.data.0.id', $application->id)
+                ->where('applications.data.0.user_id', $this->student1->id));
+
+        $this->actingAs($this->otherTeacher)
+            ->get("/admin/activities/{$activity->id}")
+            ->assertForbidden();
+    }
+
+    public function test_review_list_can_filter_by_activity_and_ignores_out_of_scope_activity(): void
+    {
+        $activity = $this->makeActivity($this->teacher, $this->schoolCategory, '筛选活动', 3);
+        $matched = $this->makeApplication($this->student1, $this->schoolCategory, [
+            'activity_id' => $activity->id,
+            'activity_name' => '筛选活动',
+            'score' => 3,
+        ]);
+        $this->makeApplication($this->student2, $this->schoolCategory, ['score' => 4]);
+
+        $this->actingAs($this->teacher)
+            ->get("/admin/review?status=all&activity_id={$activity->id}")
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('filters.activity_id', $activity->id)
+                ->where('personal.total', 1)
+                ->where('personal.data.0.id', $matched->id));
+
+        // 其他辅导员：该活动不在其可筛选范围，参数被忽略
+        $this->actingAs($this->otherTeacher)
+            ->get("/admin/review?status=all&activity_id={$activity->id}")
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('filters.activity_id', null));
+    }
+
     private function makeActivity(User $teacher, ScoreCategory $category, string $title, float $score): Activity
     {
         return Activity::create([

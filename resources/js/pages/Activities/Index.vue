@@ -194,15 +194,21 @@ function statusInfo(item) {
                             <span v-if="item.deadline"> · 截止 {{ formatDate(item.deadline) }}</span>
                         </p>
                         <p v-if="item.description" class="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-400">{{ item.description }}</p>
-                        <button
-                            type="button"
-                            class="btn-secondary mt-2 !px-3 !py-1.5 text-xs"
-                            :disabled="togglingId === item.id"
-                            @click="toggle(item)"
-                        >
-                            <component :is="item.status === 'open' ? StopCircle : PlayCircle" class="h-3.5 w-3.5" />
-                            {{ item.status === 'open' ? '停止申请' : '重新开放' }}
-                        </button>
+                        <div class="mt-2 flex flex-wrap items-center gap-2">
+                            <Link :href="`/admin/activities/${item.id}`" class="btn-secondary !px-3 !py-1.5 text-xs">
+                                <Users class="h-3.5 w-3.5" />
+                                申请人 {{ item.applications_count }}
+                            </Link>
+                            <button
+                                type="button"
+                                class="btn-secondary !px-3 !py-1.5 text-xs"
+                                :disabled="togglingId === item.id"
+                                @click="toggle(item)"
+                            >
+                                <component :is="item.status === 'open' ? StopCircle : PlayCircle" class="h-3.5 w-3.5" />
+                                {{ item.status === 'open' ? '停止申请' : '重新开放' }}
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -237,15 +243,21 @@ function statusInfo(item) {
                                     </span>
                                 </td>
                                 <td class="text-right">
-                                    <button
-                                        type="button"
-                                        class="btn-secondary !px-3 !py-1.5 text-xs"
-                                        :disabled="togglingId === item.id"
-                                        @click="toggle(item)"
-                                    >
-                                        <component :is="item.status === 'open' ? StopCircle : PlayCircle" class="h-3.5 w-3.5" />
-                                        {{ item.status === 'open' ? '停止申请' : '重新开放' }}
-                                    </button>
+                                    <div class="flex items-center justify-end gap-1.5">
+                                        <Link :href="`/admin/activities/${item.id}`" class="btn-ghost !px-3 !py-1.5 text-xs">
+                                            <Users class="h-3.5 w-3.5" />
+                                            申请人
+                                        </Link>
+                                        <button
+                                            type="button"
+                                            class="btn-secondary !px-3 !py-1.5 text-xs"
+                                            :disabled="togglingId === item.id"
+                                            @click="toggle(item)"
+                                        >
+                                            <component :is="item.status === 'open' ? StopCircle : PlayCircle" class="h-3.5 w-3.5" />
+                                            {{ item.status === 'open' ? '停止申请' : '重新开放' }}
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         </tbody>

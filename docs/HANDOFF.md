@@ -70,6 +70,7 @@
 
 **辅导员端**
 - 发布活动：名称、类别、分值、活动日期、截止日期、说明；本班学生申请，可停止申请
+- 活动管理：已发布列表显示申请人数，进入详情查看具体申请人名单与统计；可改名（同步申请与成绩）、删除活动（申请保留为普通申请）
 
 **管理端**
 - 组织管理：学院、专业、班级、学院管理员、年级/班级辅导员、班干部
@@ -200,7 +201,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `Auth/TeacherRegisterController.php` | 教师注册、邀请码校验 |
 | `DashboardController.php` | 工作台数据（按角色与范围） |
 | `ApplicationController.php` | 个人申请 CRUD、撤回、图片证明预览/下载、可申请活动列表、我的成绩导出 |
-| `ActivityController.php` | 辅导员发布/列表/停止活动（仅 `class_admin`） |
+| `ActivityController.php` | 辅导员发布/列表/停止/详情/改名/删除活动（仅 `class_admin`） |
 | `GroupApplicationController.php` | 教师/学生集体申请 CRUD、成员导入、证明预览/下载 |
 | `ReviewController.php` | 审核中心列表（含活动日期排序）、个人/集体审核（可改类别/名称）、批量审核、核定分值、删除、审核端排行榜导出、审核页学生明细 JSON |
 | `AppealController.php` | 学生申诉、管理端申诉列表/审核、证明下载 |
@@ -277,7 +278,8 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `GroupApplications/Create.vue` | `/teacher/group-applications/create` | 教师发起集体申请 |
 | `GroupApplications/Show.vue` | `/teacher/group-applications/{id}` | 教师查看集体申请 |
 | `Review/Index.vue` | `/admin/review`、`/officer/review` | 审核中心（三标签 + 班级筛选 + 活动日期排序 + 班内排行榜 + 批量扣分 + 审核改类别/名称 + 学生姓名弹窗明细） |
-| `Activities/Index.vue` | `/admin/activities` | 辅导员发布活动（列表、发布、停止申请） |
+| `Activities/Index.vue` | `/admin/activities` | 辅导员发布活动（列表、发布、停止申请、进入申请人详情） |
+| `Activities/Show.vue` | `/admin/activities/{id}` | 活动详情：申请统计与申请人名单、改名、删除 |
 | `Officers/Index.vue` | `/admin/officers` | 辅导员管理管辖班级班干部（任命/撤销，仅本班学生） |
 | `Review/GroupShow.vue` | `/admin/review/groups/{id}` | 集体申请审核详情 |
 | `Appeals/Index.vue` | `/appeals` | 学生申诉 |
@@ -680,6 +682,8 @@ users n─n (college, major, grade)（grade_admin_user）
 - 审核权限：见 5.2“活动申请审核矩阵”。班干部端可见本班学生的活动申请并可审核；其他辅导员对他人发布的活动只能查看。
 - 班干部任命：辅导员在 `/admin/officers` 为管辖班级任命/撤销班干部（`OrganizationController::officersIndex`、`assignClassOfficer`、`revokeClassOfficer`）。
 - 班干部普通申请审核权限：`class_officer_user.can_review_personal`（迁移 `2026_11_30_000001`，默认 false）。辅导员通过 `toggleOfficerPersonalReview`（`PATCH /admin/organization/class-officers/{user}/{class}/review-permission`）开关。`AccessScope::canOfficerReviewPersonal` / `officerCanReviewPersonal` 判定；未开启时 `scopeReviewableApplications` 在班干部端只保留活动申请（`whereNotNull('activity_id')`）。
+- 活动详情与维护：`/admin/activities/{id}`（`ActivityController::show`）返回活动信息、状态统计与申请人分页；`update` 改名时事务内同步 `score_applications.activity_name` 与 `score_records.description`，审计 `rename_activity`；`destroy` 依赖外键 nullOnDelete，已提交申请与成绩记录保留并转为普通申请，审计 `delete_activity`。
+- 审核中心活动筛选：`ReviewController::filterActivityOptions`（系统管理员全部、学院管理员本学院教师发布、辅导员自己发布，最多 300 条）；`activity_id` 不在可选范围时置空，个人申请查询按 `activity_id` 过滤。
 
 ### 7.14 本次需求 3：审核修改活动归类与名称
 
@@ -721,7 +725,7 @@ runtime/php/php.exe artisan test
 ```
 
 - 使用 SQLite/测试库（见 `phpunit.xml`）与 `RefreshDatabase`。
-- 最近一次全量：**165 passed / 1305 assertions**。
+- 最近一次全量：**169 passed / 1356 assertions**。
 - 本轮新增 `tests/Feature/ActivityBatchDeductionAndSortTest.php`：
   - 辅导员发布活动、类别含 NULL code 的校级/学院级（防回归）、志愿服务/扣分类别不可发布
   - 学生可见本班活动，服务端锁定篡改的类别/名称/分值/日期
@@ -729,6 +733,8 @@ runtime/php/php.exe artisan test
   - 班干部端可见本班活动申请（`can_review=true`）
   - 班干部审核普通申请需辅导员开启权限：默认列表不显示普通申请、直接审核 403；开启后可审核，关闭后再次 403
   - 无普通权限的班干部仍可审核本班活动申请
+  - 活动改名同步申请名称与成绩描述；删除活动后申请保留且 activity_id 置空
+  - 活动详情页返回申请人名单；审核中心按 activity_id 筛选且越权参数被忽略
   - 辅导员可在管辖班级任命/撤销班干部，越权班级 403
   - 审核改类别/名称同步成绩记录与审计
   - 批量扣分、越权整体回滚、班干部不能扣本人
@@ -903,7 +909,7 @@ runtime/php/php.exe vendor/bin/pint
 ## 12. 本轮改动文件清单（便于 code review）
 
 后端：
-- `app/Http/Controllers/ActivityController.php`（新增：辅导员发布/停止活动）
+- `app/Http/Controllers/ActivityController.php`（辅导员发布/停止/详情/改名/删除活动）
 - `app/Http/Controllers/ApplicationController.php`（学生可见活动、提交锁定字段）
 - `app/Http/Controllers/ReviewController.php`（审核改类别/名称、活动审核权限、日期排序）
 - `app/Http/Controllers/ScoreController.php`（批量扣分）
@@ -916,7 +922,8 @@ runtime/php/php.exe vendor/bin/pint
 - `public/install.php`（requiredTables 含 `activities`）
 
 前端：
-- `resources/js/pages/Activities/Index.vue`（新增：活动发布页）
+- `resources/js/pages/Activities/Index.vue`（活动发布与列表）
+- `resources/js/pages/Activities/Show.vue`（新增：活动详情、申请人名单、改名与删除）
 - `resources/js/pages/Officers/Index.vue`（新增：辅导员班干部管理页）
 - `resources/js/pages/Applications/Create.vue`（活动卡片与锁定）
 - `resources/js/pages/Applications/Edit.vue`（活动申请编辑限制）

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Semester;
+use App\Models\Activity;
 use App\Models\Appeal;
 use App\Models\GroupApplication;
 use App\Models\SchoolClass;
@@ -57,6 +58,13 @@ class ReviewController extends Controller
             $classId = null;
         }
 
+        $activityOptions = $officerMode ? collect() : $this->filterActivityOptions($user);
+        $activityId = $request->integer('activity_id') ?: null;
+
+        if ($activityId !== null && ! $activityOptions->contains('id', $activityId)) {
+            $activityId = null;
+        }
+
         $personalQuery = ScoreApplication::query();
         $this->scopeReviewableApplications($personalQuery, $user, $officerMode);
 
@@ -65,6 +73,7 @@ class ReviewController extends Controller
             ->when($status !== 'all', fn ($q) => $q->where('status', $status))
             ->when($semesterId, fn ($q) => $q->where('semester_id', $semesterId))
             ->when($categoryId, fn ($q) => $q->where('category_id', $categoryId))
+            ->when($activityId, fn ($q) => $q->where('activity_id', $activityId))
             ->when($classId, fn ($q) => $q->whereHas('user', fn ($sub) => $sub->where('class_id', $classId)))
             ->when($search, function ($q, $value) {
                 $q->whereHas('user', function ($sub) use ($value) {
@@ -157,6 +166,7 @@ class ReviewController extends Controller
             'semesters' => Semester::orderByDesc('academic_year')->orderBy('term')->get(['id', 'name', 'is_current']),
             'categories' => ScoreCategory::orderBy('sort_order')->get(['id', 'name', 'code', 'type']),
             'classes' => $classOptions,
+            'activities' => $activityOptions,
             'counts' => [
                 ...$this->counts($user, $officerMode),
                 'manual_total' => $manual->total(),
@@ -175,6 +185,7 @@ class ReviewController extends Controller
                 'status' => $status,
                 'semester_id' => $semesterId,
                 'category_id' => $categoryId,
+                'activity_id' => $activityId,
                 'class_id' => $classId,
                 'search' => $search,
                 'sort' => $sort,
@@ -220,6 +231,29 @@ class ReviewController extends Controller
         }
 
         return $query->get(['id', 'name', 'grade']);
+    }
+
+    private function filterActivityOptions(User $user): \Illuminate\Support\Collection
+    {
+        $query = Activity::query()->orderByDesc('id')->limit(300);
+
+        if ($user->isAdmin()) {
+            return $query->get(['id', 'title']);
+        }
+
+        if ($user->isCollegeAdmin()) {
+            $collegeIds = $this->access->collegeIds($user) ?? [];
+
+            return $query
+                ->whereHas('teacher', fn ($q) => $q->whereIn('college_id', $collegeIds))
+                ->get(['id', 'title']);
+        }
+
+        if ($user->isClassAdmin()) {
+            return $query->where('teacher_id', $user->id)->get(['id', 'title']);
+        }
+
+        return collect();
     }
 
     private function officerClassNames($user): array

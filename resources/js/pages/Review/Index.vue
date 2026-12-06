@@ -34,6 +34,7 @@ const props = defineProps({
     semesters: { type: Array, default: () => [] },
     categories: { type: Array, default: () => [] },
     classes: { type: Array, default: () => [] },
+    activities: { type: Array, default: () => [] },
     counts: { type: Object, required: true },
     leaderboard: { type: Object, default: () => ({ available: false }) },
     deduction: { type: Object, default: () => ({ available: false }) },
@@ -564,6 +565,10 @@ function submitBulk() {
                 <select name="category_id" class="input !w-auto min-w-[120px]" :value="filters.category_id ?? ''">
                     <option value="">全部类别</option>
                     <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option>
+                </select>
+                <select v-if="!isOfficer && activities.length" name="activity_id" class="input !w-auto min-w-[160px] max-w-[220px]" :value="filters.activity_id ?? ''">
+                    <option value="">全部活动</option>
+                    <option v-for="activity in activities" :key="activity.id" :value="activity.id">{{ activity.title }}</option>
                 </select>
                 <select v-if="classes.length" name="class_id" class="input !w-auto min-w-[150px]" :value="filters.class_id ?? ''">
                     <option value="">全部班级</option>
