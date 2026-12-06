@@ -147,14 +147,114 @@ class ScoreController extends Controller
             'records' => $records,
             'perPage' => $page['per_page'],
             'canManageManual' => $request->user()->isAdmin(),
-            'categories' => ScoreCategory::orderBy('sort_order')->get(['id', 'name', 'type']),
+            'categories' => ScoreCategory::orderBy('sort_order')->get(['id', 'name', 'type', 'code']),
             'semesters' => Semester::orderByDesc('academic_year')->orderBy('term')->get(['id', 'name', 'is_current']),
             'students' => $this->scopeStudents(User::query(), $request->user())
                 ->where('is_active', true)
                 ->orderBy('student_id')
-                ->get(['id', 'name', 'student_id', 'class_name']),
+                ->get(['id', 'name', 'student_id', 'class_name', 'role']),
             'filters' => $request->only(['category_id', 'semester_id', 'source_type', 'search']),
         ]);
+    }
+
+    public function bulkAdjust(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user->isAdmin(), 403, '只有系统管理员可以一键调整全员分值。');
+
+        $semester = Semester::current();
+
+        if (! $semester) {
+            return back()->with('error', '系统尚未设置当前学期，无法执行一键调整。');
+        }
+
+        $data = $request->validate([
+            'direction' => ['required', Rule::in(['add', 'deduct'])],
+            'category_id' => ['required', 'integer'],
+            'score' => ['required', 'numeric', 'min:0.5', 'max:1000', 'multiple_of:0.5'],
+            'description' => ['nullable', 'string', 'max:500'],
+            'confirmation' => ['required', 'string'],
+        ], [], [
+            'direction' => '操作类型',
+            'category_id' => '类别',
+            'score' => '每人分值',
+            'description' => '说明',
+            'confirmation' => '确认文字',
+        ]);
+
+        $expected = $data['direction'] === 'add' ? '我同意给所有人加分' : '我同意给所有人扣分';
+
+        if (trim($data['confirmation']) !== $expected) {
+            throw ValidationException::withMessages([
+                'confirmation' => "请输入“{$expected}”后再确认。",
+            ]);
+        }
+
+        $expectedType = $data['direction'] === 'add' ? 'add' : 'deduct';
+
+        $category = ScoreCategory::query()
+            ->whereKey($data['category_id'])
+            ->where('is_active', true)
+            ->first();
+
+        if (! $category || $category->type !== $expectedType || $category->isVolunteer()) {
+            throw ValidationException::withMessages([
+                'category_id' => '请选择与操作类型一致且非志愿服务的类别。',
+            ]);
+        }
+
+        $studentIds = User::query()
+            ->where('role', 'student')
+            ->where('is_active', true)
+            ->pluck('id');
+
+        if ($studentIds->isEmpty()) {
+            return back()->with('error', '当前没有在读学生，无法执行一键调整。');
+        }
+
+        $signed = $data['direction'] === 'add'
+            ? abs((float) $data['score'])
+            : -abs((float) $data['score']);
+        $description = trim((string) ($data['description'] ?? ''));
+        $description = $description !== ''
+            ? $description
+            : ($data['direction'] === 'add' ? '一键全员加分' : '一键全员扣分');
+        $now = now();
+
+        DB::transaction(function () use ($studentIds, $category, $semester, $signed, $description, $user, $now) {
+            foreach ($studentIds->chunk(400) as $chunk) {
+                $rows = $chunk->map(fn ($id) => [
+                    'user_id' => $id,
+                    'category_id' => $category->id,
+                    'semester_id' => $semester->id,
+                    'score' => $signed,
+                    'applied_on' => $now->toDateString(),
+                    'source_type' => 'manual',
+                    'source_id' => null,
+                    'description' => $description,
+                    'created_by' => $user->id,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ])->all();
+
+                ScoreRecord::insert($rows);
+            }
+        });
+
+        $this->scores->audit($user, 'bulk_adjust_scores', $user, [
+            'direction' => $data['direction'],
+            'score' => $signed,
+            'category_id' => $category->id,
+            'students' => $studentIds->count(),
+            'confirmation' => $expected,
+        ]);
+
+        return back()->with('success', sprintf(
+            '已为 %d 名学生各%s %s 分。',
+            $studentIds->count(),
+            $data['direction'] === 'add' ? '加' : '扣',
+            rtrim(rtrim(number_format(abs($signed), 1, '.', ''), '0'), '.')
+        ));
     }
 
     public function storeRecord(Request $request): RedirectResponse

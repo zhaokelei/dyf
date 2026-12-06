@@ -174,6 +174,8 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::middleware('role:admin')->prefix('admin')->group(function () {
+        Route::post('/records/bulk-adjust', [ScoreController::class, 'bulkAdjust'])->name('records.bulk-adjust');
+
         Route::get('/users/import/template', [UserController::class, 'importTemplate'])->name('users.import.template');
         Route::post('/users/import', [UserController::class, 'import'])->name('users.import');
 

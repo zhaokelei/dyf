@@ -75,7 +75,8 @@
 **管理端**
 - 组织管理：学院、专业、班级、学院管理员、年级/班级辅导员、班干部
 - 用户管理：新增、编辑、启禁用、重置密码、删除（管理员）、Excel/CSV 导入
-- 成绩管理：手工录入、修改、软撤销、永久删除手工记录
+- 成绩管理：手工录入（学生选择可搜索）、修改、软撤销、永久删除手工记录
+- 一键调整全员分值：全员加分/扣分需输入指定确认文字，仅系统管理员可用
 - 数据统计、排行榜与导出、类别管理、学期管理、公告管理、审计日志、系统设置
 - 安装向导 `public/install.php`
 
@@ -205,7 +206,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `GroupApplicationController.php` | 教师/学生集体申请 CRUD、成员导入、证明预览/下载 |
 | `ReviewController.php` | 审核中心列表（含活动日期排序）、个人/集体审核（可改类别/名称）、批量审核、核定分值、删除、审核端排行榜导出、审核页学生明细 JSON |
 | `AppealController.php` | 学生申诉、管理端申诉列表/审核、证明下载 |
-| `ScoreController.php` | 排行榜、排行榜导出、成绩管理、手工录入、扣分（支持批量 student_ids）、学生详情 |
+| `ScoreController.php` | 排行榜、排行榜导出、成绩管理、手工录入（可搜索学生）、一键全员加减分、扣分（支持批量 student_ids）、学生详情 |
 | `StatisticsController.php` | 数据统计 |
 | `UserController.php` | 用户 CRUD、启禁用、重置密码、导入、模板 |
 | `OrganizationController.php` | 学院/专业/班级、学院管理员、年级/班级辅导员、班干部授权（含辅导员班干部管理页 `/admin/officers`） |
@@ -287,7 +288,7 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 | `Leaderboard/Index.vue` | `/leaderboard` | 排行榜（周期/范围/专业/搜索，姓名可点击） |
 | `Students/Show.vue` | `/leaderboard/students/{id}`、`/admin/students/{id}` | 学生德育分明细（周期切换、记录表） |
 | `Scores/My.vue` | `/my-scores` | 学生我的德育分 |
-| `Records/Index.vue` | `/admin/records` | 成绩管理 |
+| `Records/Index.vue` | `/admin/records` | 成绩管理（可搜索录入、管理员一键全员加减分） |
 | `Statistics/Index.vue` | `/admin/statistics` | 数据统计 |
 | `Users/Index.vue` | `/admin/users` | 用户管理 |
 | `Organization/Index.vue` | `/admin/organization` | 组织与授权管理 |
@@ -703,7 +704,17 @@ users n─n (college, major, grade)（grade_admin_user）
 - 手机端表头隐藏，筛选区提供 `md:hidden` 的“日期最新优先/日期最早优先”按钮。
 - 集体申请列表原“提交时间”列统一改为“活动日期”（`applied_on`，缺失时回退 `created_at`），个人与集体日期列均显示“活动日期 + 提交时间（到分钟）”。
 
-### 7.16 安装器
+### 7.16 一键全员加减分与录入搜索
+
+- `ScoreController::bulkAdjust`（`POST /admin/records/bulk-adjust`，`role:admin`）：
+  - `direction=add|deduct`、`category_id`（须与方向一致且非志愿服务）、`score`（0.5 步进）、可选说明；
+  - `confirmation` 必须精确等于“我同意给所有人加分”/“我同意给所有人扣分”，否则返回字段错误；
+  - 取全部 `role=student` 且启用的学生，事务内按 400 条分块 `insert` 手工记录（扣分为负分），写审计 `bulk_adjust_scores`；
+  - 成功提示“已为 N 名学生各加/扣 X 分”。
+- 前端 `Records/Index.vue`：管理员可见“一键调整全员分值”与“录入成绩”；一键弹窗实时显示所需确认文字，前后端双重校验；录入学生选择改为 `UserPicker`（按姓名/学号搜索，辅导员不可见录入入口）。
+- 备份保留：部署成功后将 `/root/dyf_backups/dy.iqiq.cn_*.tar.gz` 只保留最新一份，旧备份自动删除。
+
+### 7.17 安装器
 
 `public/install.php`：
 1. 检查 PHP 扩展、目录可写、数据库连接。
@@ -725,7 +736,7 @@ runtime/php/php.exe artisan test
 ```
 
 - 使用 SQLite/测试库（见 `phpunit.xml`）与 `RefreshDatabase`。
-- 最近一次全量：**169 passed / 1356 assertions**。
+- 最近一次全量：**174 passed / 1374 assertions**。
 - 本轮新增 `tests/Feature/ActivityBatchDeductionAndSortTest.php`：
   - 辅导员发布活动、类别含 NULL code 的校级/学院级（防回归）、志愿服务/扣分类别不可发布
   - 学生可见本班活动，服务端锁定篡改的类别/名称/分值/日期
@@ -735,6 +746,7 @@ runtime/php/php.exe artisan test
   - 无普通权限的班干部仍可审核本班活动申请
   - 活动改名同步申请名称与成绩描述；删除活动后申请保留且 activity_id 置空
   - 活动详情页返回申请人名单；审核中心按 activity_id 筛选且越权参数被忽略
+  - 一键全员加分/扣分：确认文字、类别匹配、排除志愿服务、全员记录与审计（`ScoreBulkAdjustTest`）
   - 辅导员可在管辖班级任命/撤销班干部，越权班级 403
   - 审核改类别/名称同步成绩记录与审计
   - 批量扣分、越权整体回滚、班干部不能扣本人
@@ -771,7 +783,7 @@ runtime/php/php.exe vendor/bin/pint
 | 数据库 | MySQL 5.7，库 `dyf_moral`，应用账号 `dyf`（密码只在服务器 `.env`） |
 | 会话/缓存/队列 | `file` / `file` / `sync` |
 | 上传文件 | `storage/app/private/evidence`（必须随站点目录一起备份） |
-| 备份目录 | `/root/dyf_backups/dy.iqiq.cn_YYYYmmdd_HHMMSS.tar.gz` |
+| 备份目录 | `/root/dyf_backups/dy.iqiq.cn_YYYYmmdd_HHMMSS.tar.gz`（只保留最新一份，部署成功后自动清理旧备份） |
 | 安装锁 | `storage/installed.lock` |
 | 日志 | `/www/wwwlogs/dy.iqiq.cn.error.log`、`storage/logs/laravel.log` |
 
@@ -794,6 +806,8 @@ runtime/php/php.exe vendor/bin/pint
    ```bash
    mkdir -p /root/dyf_backups
    tar -czf /root/dyf_backups/dy.iqiq.cn_$(date +%Y%m%d_%H%M%S).tar.gz -C /www/wwwroot dy.iqiq.cn
+  # 部署成功后再清理旧备份：只保留最新一份
+  ls -1t /root/dyf_backups/dy.iqiq.cn_*.tar.gz | tail -n +2 | xargs -r rm -f
    ```
 4. 上传并解压到 `/www/wwwroot/dy.iqiq.cn`。
 5. 如有迁移：
@@ -872,6 +886,7 @@ runtime/php/php.exe vendor/bin/pint
 | 活动迁移 | `activities` 表与 `score_applications.activity_id` 必须随代码一起 `migrate --force`；旧数据 `activity_id` 全为 NULL，无需回填 |
 | 活动类别过滤 | 校级/学院级类别 `code` 为 NULL，任何“排除志愿服务”的条件都必须写成 `whereNull('code')->orWhere('code','!=','volunteer')`，否则会漏掉这两类 |
 | 活动截止 | 截止日期只在学生申请时校验，`status` 不会自动变为 `closed`；如需到期自动停止需加定时任务 |
+| 一键全员调整 | 会为所有在读学生各写一条手工记录（按 400 条分块插入），执行后无批量撤回入口，只能逐条撤销；学生量大时注意执行耗时与数据库压力 |
 
 ### 10.3 待办/可改进
 
@@ -912,7 +927,7 @@ runtime/php/php.exe vendor/bin/pint
 - `app/Http/Controllers/ActivityController.php`（辅导员发布/停止/详情/改名/删除活动）
 - `app/Http/Controllers/ApplicationController.php`（学生可见活动、提交锁定字段）
 - `app/Http/Controllers/ReviewController.php`（审核改类别/名称、活动审核权限、日期排序）
-- `app/Http/Controllers/ScoreController.php`（批量扣分）
+- `app/Http/Controllers/ScoreController.php`（批量扣分、一键全员加减分、录入学生搜索字段）
 - `app/Services/ScoreService.php`（审核/改分支持类别与名称）
 - `app/Models/Activity.php`（新增）、`app/Models/ScoreApplication.php`（activity 关系）
 - `database/migrations/2026_11_22_000001_create_activities_table.php`（新增）
@@ -927,6 +942,7 @@ runtime/php/php.exe vendor/bin/pint
 - `resources/js/pages/Officers/Index.vue`（新增：辅导员班干部管理页）
 - `resources/js/pages/Applications/Create.vue`（活动卡片与锁定）
 - `resources/js/pages/Applications/Edit.vue`（活动申请编辑限制）
+- `resources/js/pages/Records/Index.vue`（一键全员调整弹窗、录入学生可搜索）
 - `resources/js/pages/Review/Index.vue`（批量扣分、改类别/名称、日期排序、只读提示文案）
 - `resources/js/pages/Review/GroupShow.vue`（活动申请只读提示）
 - `resources/js/components/ui/UserMultiPicker.vue`（新增：批量选人）
@@ -934,7 +950,8 @@ runtime/php/php.exe vendor/bin/pint
 - `resources/js/layouts/AuthenticatedLayout.vue`（辅导员“发布活动”“班干部管理”菜单）
 
 测试与文档：
-- `tests/Feature/ActivityBatchDeductionAndSortTest.php`（新增：活动审核矩阵、班干部任命、批量扣分、排序）
+- `tests/Feature/ActivityBatchDeductionAndSortTest.php`（新增：活动审核矩阵、班干部任命、批量扣分、排序、活动详情与筛选）
+- `tests/Feature/ScoreBulkAdjustTest.php`（新增：一键全员加减分）
 - `tests/Feature/ReviewActionsAndStudentGroupsTest.php`（越权扣分断言更新）
 - `INSTALL.md`（验收清单 22–29）
 - `docs/HANDOFF.md`（本文件）

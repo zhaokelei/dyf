@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-vue-next';
+import { Pencil, Plus, RotateCcw, Search, Trash2, Users } from 'lucide-vue-next';
 import AuthenticatedLayout from '@/layouts/AuthenticatedLayout.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import Card from '@/components/ui/Card.vue';
@@ -12,6 +12,7 @@ import Modal from '@/components/ui/Modal.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
 import Field from '@/components/ui/Field.vue';
 import Button from '@/components/ui/Button.vue';
+import UserPicker from '@/components/ui/UserPicker.vue';
 import { formatDate, signedScore, sourceLabels } from '@/lib/format';
 import { usePageSize } from '@/composables/usePageSize';
 
@@ -31,6 +32,7 @@ const editing = ref(null);
 const deleteTarget = ref(null);
 const hardDeleteTarget = ref(null);
 const actionLoading = ref(false);
+const bulkOpen = ref(false);
 
 const now = new Date();
 const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -45,6 +47,40 @@ const form = useForm({
 });
 
 const selectedCategory = computed(() => props.categories.find((item) => item.id === form.category_id) ?? null);
+
+const bulkForm = useForm({
+    direction: 'add',
+    category_id: '',
+    score: '',
+    description: '',
+    confirmation: '',
+});
+const bulkCategories = computed(() => props.categories.filter(
+    (category) => category.type === bulkForm.direction && category.code !== 'volunteer',
+));
+const bulkExpected = computed(() => (bulkForm.direction === 'add' ? '我同意给所有人加分' : '我同意给所有人扣分'));
+
+function openBulk() {
+    bulkForm.clearErrors();
+    bulkForm.defaults({ direction: 'add', category_id: '', score: '', description: '', confirmation: '' });
+    bulkForm.reset();
+    bulkForm.category_id = bulkCategories.value[0]?.id ?? '';
+    bulkOpen.value = true;
+}
+
+function changeBulkDirection() {
+    bulkForm.category_id = bulkCategories.value[0]?.id ?? '';
+}
+
+function submitBulk() {
+    bulkForm.post('/admin/records/bulk-adjust', {
+        preserveScroll: true,
+        onSuccess: () => {
+            bulkOpen.value = false;
+            bulkForm.reset();
+        },
+    });
+}
 
 function openCreate() {
     editing.value = null;
@@ -135,6 +171,10 @@ function changePage(url) {
     <AuthenticatedLayout>
         <PageHeader title="成绩管理" description="查看与撤销成绩记录；系统管理员可手工录入并永久删除录入记录">
             <template #actions>
+                <button v-if="canManageManual" type="button" class="btn-secondary" @click="openBulk">
+                    <Users class="h-4 w-4" />
+                    一键调整全员分值
+                </button>
                 <button v-if="canManageManual" type="button" class="btn-primary" @click="openCreate">
                     <Plus class="h-4 w-4" />
                     录入成绩
@@ -289,12 +329,7 @@ function changePage(url) {
         <Modal :open="modalOpen" :title="editing ? '编辑成绩记录' : '录入成绩'" @update:open="modalOpen = false">
             <form class="space-y-4" @submit.prevent="submit">
                 <Field label="学生" :error="form.errors.user_id" required>
-                    <select v-model="form.user_id" class="input">
-                        <option value="" disabled>请选择学生</option>
-                        <option v-for="student in students" :key="student.id" :value="student.id">
-                            {{ student.name }} · {{ student.student_id }} · {{ student.class_name }}
-                        </option>
-                    </select>
+                    <UserPicker v-model="form.user_id" :users="students" placeholder="输入姓名 / 学号搜索学生" />
                 </Field>
 
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -335,6 +370,53 @@ function changePage(url) {
                 <div class="flex justify-end gap-2 border-t border-slate-100 pt-4">
                     <Button variant="secondary" @click="modalOpen = false">取消</Button>
                     <Button type="submit" :loading="form.processing">{{ editing ? '保存修改' : '确认录入' }}</Button>
+                </div>
+            </form>
+        </Modal>
+
+        <Modal :open="bulkOpen" title="一键调整全员分值" @update:open="bulkOpen = false">
+            <form class="space-y-4" @submit.prevent="submitBulk">
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Field label="操作类型" :error="bulkForm.errors.direction" required>
+                        <select v-model="bulkForm.direction" class="input" @change="changeBulkDirection">
+                            <option value="add">全员加分</option>
+                            <option value="deduct">全员扣分</option>
+                        </select>
+                    </Field>
+                    <Field label="类别" :error="bulkForm.errors.category_id" required>
+                        <select v-model="bulkForm.category_id" class="input">
+                            <option value="" disabled>请选择类别</option>
+                            <option v-for="category in bulkCategories" :key="category.id" :value="category.id">{{ category.name }}</option>
+                        </select>
+                    </Field>
+                </div>
+
+                <Field label="每人分值" :error="bulkForm.errors.score" required hint="将应用到全站所有在读学生">
+                    <input v-model="bulkForm.score" type="number" min="0.5" step="0.5" inputmode="decimal" class="input" placeholder="例如 2" />
+                </Field>
+
+                <Field label="说明" :error="bulkForm.errors.description" hint="可选，默认“一键全员加分/扣分”">
+                    <textarea v-model="bulkForm.description" rows="2" maxlength="500" class="input resize-none" placeholder="说明本次全员调整原因（可选）" />
+                </Field>
+
+                <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs leading-relaxed text-rose-700">
+                    该操作会立即为全站所有在读学生各生成一条成绩记录，执行后不可批量撤回（可逐条撤销），请谨慎操作。
+                </div>
+
+                <Field label="确认操作" :error="bulkForm.errors.confirmation" required :hint="`请输入：${bulkExpected}`">
+                    <input v-model="bulkForm.confirmation" type="text" class="input" :placeholder="bulkExpected" />
+                </Field>
+
+                <div class="flex justify-end gap-2 border-t border-slate-100 pt-4">
+                    <Button variant="secondary" @click="bulkOpen = false">取消</Button>
+                    <Button
+                        type="submit"
+                        variant="danger"
+                        :disabled="bulkForm.confirmation.trim() !== bulkExpected"
+                        :loading="bulkForm.processing"
+                    >
+                        确认执行
+                    </Button>
                 </div>
             </form>
         </Modal>
