@@ -36,6 +36,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/', fn () => redirect()->route('dashboard'));
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::post('/logout', [AuthController::class, 'destroy'])->name('logout');
+    Route::post('/semester-viewing', [SemesterController::class, 'setViewing'])->name('semester.viewing');
 
     Route::get('/announcements', [AnnouncementController::class, 'index'])->name('announcements.index');
 
@@ -191,6 +192,7 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/semesters', [SemesterController::class, 'index'])->name('semesters.index');
         Route::post('/semesters', [SemesterController::class, 'store'])->name('semesters.store');
+        Route::put('/semesters/{semester}', [SemesterController::class, 'update'])->name('semesters.update');
         Route::post('/semesters/{semester}/current', [SemesterController::class, 'setCurrent'])->name('semesters.current');
         Route::delete('/semesters/{semester}', [SemesterController::class, 'destroy'])->name('semesters.destroy');
 

@@ -17,6 +17,7 @@ use App\Services\LeaderboardExportService;
 use App\Services\ScoreService;
 use App\Support\AccessScope;
 use App\Support\PageSize;
+use App\Support\SemesterStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -40,7 +41,7 @@ class ReviewController extends Controller
     public function index(Request $request): Response
     {
         $status = $request->input('status', 'pending');
-        $semesterId = $request->input('semester_id');
+        $semesterId = app(SemesterStore::class)->resolveFilter($request);
         $categoryId = $request->input('category_id');
         $search = $request->input('search');
         $sort = $request->input('sort') === 'asc' ? 'asc' : 'desc';
@@ -189,7 +190,7 @@ class ReviewController extends Controller
             'canManageManual' => $user->isAdmin(),
             'filters' => [
                 'status' => $status,
-                'semester_id' => $semesterId,
+                'semester_id' => $semesterId ?? 'all',
                 'category_id' => $categoryId,
                 'activity_id' => $activityId,
                 'class_id' => $classId,
@@ -300,7 +301,7 @@ class ReviewController extends Controller
             $selectedId = (int) $classes->first()->id;
         }
 
-        $semester = Semester::current();
+        $semester = app(SemesterStore::class)->viewing();
         $rows = $this->scores->leaderboard([
             'semester_ids' => $semester ? [$semester->id] : [],
             'rank_period' => 'all',
@@ -374,9 +375,9 @@ class ReviewController extends Controller
         $selectedId = $requestedId ?: (int) $classes->first()->id;
         $selected = $classes->firstWhere('id', $selectedId);
 
-        $semester = Semester::current();
+        $semester = app(SemesterStore::class)->viewing();
 
-        abort_if(! $semester, 404, '系统尚未设置当前学期，暂时无法导出排行榜。');
+        abort_if(! $semester, 404, '系统尚未设置学期，暂时无法导出排行榜。');
 
         $filters = [
             'semester_ids' => [$semester->id],

@@ -50,8 +50,10 @@ class HandleInertiaRequests extends Middleware
         $scopeCollegeIds = $user && $user->isManager() ? $access->collegeIds($user) : [];
         $scopeClassIds = $user && $user->isManager() ? $access->classIds($user) : [];
         $gradeScopes = $user && $user->isClassAdmin() ? $access->gradeScopes($user) : [];
-        $semesters = app(SemesterStore::class)->all();
+        $semesterStore = app(SemesterStore::class);
+        $semesters = $semesterStore->all();
         $current = $semesters->firstWhere('is_current', true);
+        $viewing = $semesterStore->viewing();
         $academicYears = $semesters->pluck('academic_year')->unique()->values();
 
         return [
@@ -90,6 +92,17 @@ class HandleInertiaRequests extends Middleware
                 'grade_scopes' => $gradeScopes,
             ],
             'semesters' => $semesters,
+            'viewingSemester' => $viewing ? [
+                'id' => $viewing->id,
+                'name' => $viewing->name,
+                'academic_year' => $viewing->academic_year,
+                'term' => $viewing->term,
+                'is_current' => (bool) $viewing->is_current,
+                'start_date' => $viewing->start_date?->format('Y-m-d'),
+                'end_date' => $viewing->end_date?->format('Y-m-d'),
+                'status' => $viewing->status(),
+                'status_label' => $viewing->statusLabel(),
+            ] : null,
             'periodOptions' => [
                 'semesters' => $semesters->map(fn (Semester $semester) => [
                     'value' => "semester:{$semester->id}",

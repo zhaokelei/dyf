@@ -126,8 +126,8 @@ function confirmGroupWithdraw() {
                         <option value="rejected">已驳回</option>
                         <option value="withdrawn">已撤回</option>
                     </select>
-                    <select name="semester_id" class="input !w-auto min-w-[140px]" :value="filters.semester_id ?? ''">
-                        <option value="">全部学期</option>
+                    <select name="semester_id" class="input !w-auto min-w-[140px]" :value="filters.semester_id ?? 'all'">
+                        <option value="all">全部学期</option>
                         <option v-for="semester in semesters" :key="semester.id" :value="semester.id">{{ semester.name }}</option>
                     </select>
                     <button type="submit" class="btn-secondary">筛选</button>
@@ -269,8 +269,8 @@ function confirmGroupWithdraw() {
         <template v-else>
             <Card :padding="false">
                 <form class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-4" @submit.prevent="changeFilter">
-                    <select name="semester_id" class="input !w-auto min-w-[140px]" :value="filters.semester_id ?? ''">
-                        <option value="">全部学期</option>
+                    <select name="semester_id" class="input !w-auto min-w-[140px]" :value="filters.semester_id ?? 'all'">
+                        <option value="all">全部学期</option>
                         <option v-for="semester in semesters" :key="semester.id" :value="semester.id">{{ semester.name }}</option>
                     </select>
                     <button type="submit" class="btn-secondary">筛选</button>

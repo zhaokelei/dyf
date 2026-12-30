@@ -403,6 +403,8 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 
 #### `semesters`
 `id`、`academic_year`、`term`(1/2)、`name` unique、`start_date`、`end_date`、`is_current`、timestamps；唯一 `(academic_year, term)`。
+- 状态由 `Semester::status()` 计算：`is_current` → `current`；非当前按起止日期判定 `in_progress`/`upcoming`/`ended`，起止日期缺失为 `unscheduled`。
+- “当前学期”用于写入（申请、活动发布、审核计分、手工录入）；“查看学期”（`SemesterStore::viewing()`，存 session `viewing_semester_id`，缺省回退当前学期）只影响数据查看页面的默认学期，由顶栏学期下拉切换。
 
 #### `score_categories`
 `id`、`name`、`type`(`add`/`deduct`)、`code` unique nullable、`description`、`default_score`、`max_score`、`sort_order`、`is_active`、timestamps。
@@ -733,6 +735,15 @@ users n─n (college, major, grade)（grade_admin_user）
 
 > 每次功能更新必须同步 `INSTALL.md` 验收清单；`install.php` 仅在安装步骤/环境要求变化时修改。
 
+### 7.19 学期管理编辑与查看学期（2026-12-30）
+
+- 学期编辑：`SemesterController::update`（`PUT /admin/semesters/{semester}`，`role:admin`）可修改学年、学期、名称（留空自动生成）、开始/结束日期；校验学年+学期唯一、名称唯一、结束日期不早于开始日期；写审计 `update_semester`（old/new）；`SemesterStore::forget()` 清缓存。新增学期 `store` 支持 `second_start_date/second_end_date`，同时创建两学期时各自使用独立起止日期。
+- 状态：`Semester::status()/statusLabel()`；`SemesterController::index` 返回 `status`、`status_label`；学期管理页状态列展示。
+- 查看学期：`SemesterStore` 新增 `viewing()/viewingId()/setViewing()/resolveFilter()`（session key `viewing_semester_id`）；`POST /semester-viewing`（auth 组，所有角色）切换查看学期；`HandleInertiaRequests` 共享 `viewingSemester`。
+- 数据页默认跟随查看学期：`PeriodResolver::resolve`（排行榜/数据统计/我的德育分/学生申诉）、`DashboardController`（工作台统计）、`ReviewController`（列表默认筛选、班内排行榜与导出）、`ScoreController::records`（成绩管理列表）、`ApplicationController::index`（我的申请/手工录入）、`AppealController::adminIndex`（申诉审核）。列表筛选未传 `semester_id` 时默认查看学期，传 `all`/空为全部学期（前端下拉 option value 改为 `all`，`filters.semester_id` 返回 `all` 或具体 ID）。写操作（申请提交、活动发布、审核、手工录入、批量扣分、一键调整）仍使用 `Semester::current()`。
+- 前端：`AuthenticatedLayout.vue` 顶栏学期下拉切换器（桌面完整名称、移动端显示“第一/第二学期”，移动端菜单固定定位铺满宽度）+ 历史查看提示条（可一键回到当前学期）；`Semesters/Index.vue` 重写（编辑弹窗、状态徽章、双学期独立日期创建、移动端不换行徽章）；`Dashboard.vue` 提示文案改为“所选学期”。
+- 测试：新增 `tests/Feature/SemesterManagementTest.php`（6 用例，SQLite 下跳过依赖 `DATE_FORMAT` 的 `/dashboard` 断言，MySQL 下完整执行）；全量 SQLite 189 passed / 1606 assertions，MySQL 189 passed / 1632 assertions。
+
 ### 7.18 志愿服务项目（2026-12-30）
 
 - 数据：`volunteer_programs` 表；`score_applications.volunteer_program_id`、`score_records.volunteer_program_id`；迁移含默认项目与历史数据回填（见 6.2）。
@@ -943,7 +954,13 @@ runtime/php/php.exe vendor/bin/pint
 
 ## 12. 本轮改动文件清单（便于 code review）
 
-### 2026-12-30 志愿服务项目（本轮）
+### 2026-12-30 学期管理编辑与查看学期（本轮）
+- 后端：`app/Models/Semester.php`（status/statusLabel）、`app/Support/SemesterStore.php`（viewing/setViewing/resolveFilter）、`app/Http/Controllers/SemesterController.php`（update/store 双学期日期/setViewing）、`app/Http/Controllers/DashboardController.php`、`app/Http/Controllers/ReviewController.php`、`app/Http/Controllers/ScoreController.php`、`app/Http/Controllers/ApplicationController.php`、`app/Http/Controllers/AppealController.php`、`app/Support/PeriodResolver.php`、`app/Http/Middleware/HandleInertiaRequests.php`、`routes/web.php`
+- 前端：`resources/js/pages/Semesters/Index.vue`（重写）、`resources/js/layouts/AuthenticatedLayout.vue`（顶栏学期切换器 + 历史查看提示条）、`resources/js/pages/Dashboard.vue`、`resources/js/pages/Review/Index.vue`、`resources/js/pages/Records/Index.vue`、`resources/js/pages/Applications/Index.vue`、`resources/js/pages/Appeals/AdminIndex.vue`（“全部学期”筛选值 `all`）
+- 测试：`tests/Feature/SemesterManagementTest.php`（新增）
+- 文档：`INSTALL.md`（验收 39–41）、`README.md`、`docs/HANDOFF.md`
+
+### 2026-12-30 志愿服务项目
 - 后端新增：`database/migrations/2026_12_30_000001_create_volunteer_programs_table.php`、`app/Models/VolunteerProgram.php`、`app/Http/Controllers/VolunteerProgramController.php`
 - 后端修改：`app/Support/VolunteerRule.php`（按项目计次）、`app/Services/ScoreService.php`（项目校验/奖励/撤销）、`app/Models/ScoreApplication.php`、`app/Models/ScoreRecord.php`、`app/Http/Controllers/CategoryController.php`、`app/Http/Controllers/ApplicationController.php`、`app/Http/Controllers/ReviewController.php`、`routes/web.php`、`public/install.php`
 - 前端：`resources/js/pages/Categories/Index.vue`（项目数徽标 + 管理弹窗）、`resources/js/pages/Applications/Create.vue`（志愿服务项目选择与规则提示）、`resources/js/pages/Review/Index.vue`（审核弹窗项目展示/选择）

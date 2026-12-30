@@ -54,4 +54,41 @@ class Semester extends Model
     {
         return "{$this->academic_year} 学年{$this->termLabel()}";
     }
+
+    /**
+     * 学期状态：current 当前学期；in_progress 进行中；upcoming 未开始；ended 已结束；unscheduled 未设置起止日期。
+     */
+    public function status(): string
+    {
+        if ($this->is_current) {
+            return 'current';
+        }
+
+        if (! $this->start_date || ! $this->end_date) {
+            return 'unscheduled';
+        }
+
+        $today = now()->startOfDay();
+
+        if ($today->lt($this->start_date)) {
+            return 'upcoming';
+        }
+
+        if ($today->gt($this->end_date)) {
+            return 'ended';
+        }
+
+        return 'in_progress';
+    }
+
+    public function statusLabel(): string
+    {
+        return match ($this->status()) {
+            'current' => '当前学期',
+            'in_progress' => '进行中',
+            'upcoming' => '未开始',
+            'ended' => '已结束',
+            default => '未设置日期',
+        };
+    }
 }

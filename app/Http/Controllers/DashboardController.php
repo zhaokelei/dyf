@@ -7,10 +7,10 @@ use App\Models\Appeal;
 use App\Models\GroupApplication;
 use App\Models\ScoreApplication;
 use App\Models\ScoreRecord;
-use App\Models\Semester;
 use App\Services\ScoreService;
 use App\Support\AccessScope;
 use App\Support\HtmlSanitizer;
+use App\Support\SemesterStore;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -53,8 +53,8 @@ class DashboardController extends Controller
     public function index(Request $request): Response
     {
         $user = $request->user();
-        $currentSemester = Semester::current();
-        $semesterIds = $currentSemester ? [$currentSemester->id] : [];
+        $viewingSemester = app(SemesterStore::class)->viewing();
+        $semesterIds = $viewingSemester ? [$viewingSemester->id] : [];
 
         $announcements = Announcement::query()
             ->with('author:id,name')
@@ -91,7 +91,7 @@ class DashboardController extends Controller
 
             return Inertia::render('Dashboard', [
                 'mode' => 'student',
-                'currentSemester' => $currentSemester?->only(['id', 'name']),
+                'currentSemester' => $viewingSemester?->only(['id', 'name', 'is_current']),
                 'summary' => $this->scores->studentSummary($user, $semesterIds),
                 'recentApplications' => $user->applications()
                     ->with(['category:id,name,type', 'semester:id,name'])
@@ -129,7 +129,7 @@ class DashboardController extends Controller
 
             return Inertia::render('Dashboard', [
                 'mode' => 'teacher',
-                'currentSemester' => $currentSemester?->only(['id', 'name']),
+                'currentSemester' => $viewingSemester?->only(['id', 'name', 'is_current']),
                 'stats' => [
                     'total' => (clone $applications)->count(),
                     'pending' => (clone $applications)->where('status', 'pending')->count(),
@@ -187,7 +187,7 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard', [
             'mode' => 'admin',
-            'currentSemester' => $currentSemester?->only(['id', 'name']),
+            'currentSemester' => $viewingSemester?->only(['id', 'name', 'is_current']),
             'overview' => $overview,
             'categoryStats' => $categoryStats,
             'monthlyTrend' => $monthly,

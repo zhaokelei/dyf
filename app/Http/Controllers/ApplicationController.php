@@ -15,6 +15,7 @@ use App\Services\ScoreService;
 use App\Support\AccessScope;
 use App\Support\PageSize;
 use App\Support\PeriodResolver;
+use App\Support\SemesterStore;
 use App\Support\VolunteerRule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -39,11 +40,12 @@ class ApplicationController extends Controller
     {
         $user = $request->user();
         $page = PageSize::resolve($request, 10);
+        $semesterId = app(SemesterStore::class)->resolveFilter($request);
 
         $applications = $user->applications()
             ->with(['category:id,name,type', 'semester:id,name', 'reviewer:id,name', 'evidences:id,score_application_id,name,sort_order'])
             ->when($request->input('status'), fn ($q, $status) => $q->where('status', $status))
-            ->when($request->input('semester_id'), fn ($q, $semester) => $q->where('semester_id', $semester))
+            ->when($semesterId, fn ($q, $semester) => $q->where('semester_id', $semester))
             ->latest()
             ->paginate($page['limit'])
             ->withQueryString();
@@ -64,7 +66,7 @@ class ApplicationController extends Controller
         $manualRecords = $user->scoreRecords()
             ->where('source_type', 'manual')
             ->with(['category:id,name,type', 'semester:id,name', 'creator:id,name', 'revoker:id,name'])
-            ->when($request->input('semester_id'), fn ($q, $semester) => $q->where('semester_id', $semester))
+            ->when($semesterId, fn ($q, $semester) => $q->where('semester_id', $semester))
             ->orderByDesc('applied_on')
             ->orderByDesc('id')
             ->paginate($page['limit'], ['*'], 'manual_page')
@@ -78,7 +80,7 @@ class ApplicationController extends Controller
             'semesters' => Semester::orderByDesc('academic_year')->orderBy('term')->get(['id', 'name', 'is_current']),
             'filters' => [
                 'status' => $request->input('status'),
-                'semester_id' => $request->input('semester_id'),
+                'semester_id' => $semesterId ?? 'all',
             ],
         ]);
     }

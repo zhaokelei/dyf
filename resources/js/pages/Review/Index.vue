@@ -577,8 +577,8 @@ function submitBulk() {
                     <option value="active">有效</option>
                     <option value="revoked">已撤销</option>
                 </select>
-                <select name="semester_id" class="input !w-auto min-w-[130px]" :value="filters.semester_id ?? ''">
-                    <option value="">全部学期</option>
+                <select name="semester_id" class="input !w-auto min-w-[130px]" :value="filters.semester_id ?? 'all'">
+                    <option value="all">全部学期</option>
                     <option v-for="semester in semesters" :key="semester.id" :value="semester.id">{{ semester.name }}</option>
                 </select>
                 <select name="category_id" class="input !w-auto min-w-[120px]" :value="filters.category_id ?? ''">

@@ -188,8 +188,8 @@ function changePage(url) {
                     <option value="">全部类别</option>
                     <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                 </select>
-                <select name="semester_id" class="input !w-auto min-w-[130px]" :value="filters.semester_id ?? ''">
-                    <option value="">全部学期</option>
+                <select name="semester_id" class="input !w-auto min-w-[130px]" :value="filters.semester_id ?? 'all'">
+                    <option value="all">全部学期</option>
                     <option v-for="semester in semesters" :key="semester.id" :value="semester.id">{{ semester.name }}</option>
                 </select>
                 <select name="source_type" class="input !w-auto min-w-[120px]" :value="filters.source_type ?? ''">

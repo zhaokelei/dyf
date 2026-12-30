@@ -39,7 +39,7 @@ class PeriodResolver
             }
         }
 
-        $semester = Semester::current() ?? Semester::orderByDesc('id')->first();
+        $semester = app(SemesterStore::class)->viewing() ?? Semester::orderByDesc('id')->first();
 
         if (! $semester) {
             return [

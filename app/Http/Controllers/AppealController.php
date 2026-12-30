@@ -10,6 +10,7 @@ use App\Services\AppealService;
 use App\Support\AccessScope;
 use App\Support\PageSize;
 use App\Support\PeriodResolver;
+use App\Support\SemesterStore;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -93,7 +94,7 @@ class AppealController extends Controller
     {
         $user = $request->user();
         $status = $request->input('status', 'pending');
-        $semesterId = $request->input('semester_id');
+        $semesterId = app(SemesterStore::class)->resolveFilter($request);
         $search = $request->input('search');
         $page = PageSize::resolve($request, 20);
 
@@ -151,7 +152,7 @@ class AppealController extends Controller
             ],
             'filters' => [
                 'status' => $status,
-                'semester_id' => $semesterId,
+                'semester_id' => $semesterId ?? 'all',
                 'class_id' => $classId,
                 'search' => $search,
             ],

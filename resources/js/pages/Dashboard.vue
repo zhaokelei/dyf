@@ -338,7 +338,7 @@ const maxCategoryCount = computed(() =>
                 <StatCard label="在校学生" :value="overview.student_count" hint="启用状态" />
                 <StatCard label="待审核" :value="overview.pending_applications" hint="个人 + 集体" tone="amber" />
                 <StatCard label="待处理申诉" :value="overview.pending_appeals" hint="扣分申诉" tone="rose" />
-                <StatCard label="累计加分" :value="`+${overview.add_total}`" hint="当前学期" tone="emerald" />
+                <StatCard label="累计加分" :value="`+${overview.add_total}`" hint="所选学期" tone="emerald" />
             </div>
 
             <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">

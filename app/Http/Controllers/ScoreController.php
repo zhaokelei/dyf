@@ -17,6 +17,7 @@ use App\Services\ScoreService;
 use App\Support\AccessScope;
 use App\Support\PageSize;
 use App\Support\PeriodResolver;
+use App\Support\SemesterStore;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -119,6 +120,7 @@ class ScoreController extends Controller
     public function records(Request $request): Response
     {
         $page = PageSize::resolve($request, 20);
+        $semesterId = app(SemesterStore::class)->resolveFilter($request);
 
         $records = ScoreRecord::query()
             ->tap(fn ($q) => $this->access->scopeScoreRecords($q, $request->user()))
@@ -130,7 +132,7 @@ class ScoreController extends Controller
                 'revoker:id,name',
             ])
             ->when($request->input('category_id'), fn ($q, $value) => $q->where('category_id', $value))
-            ->when($request->input('semester_id'), fn ($q, $value) => $q->where('semester_id', $value))
+            ->when($semesterId, fn ($q, $value) => $q->where('semester_id', $value))
             ->when($request->input('source_type'), fn ($q, $value) => $q->where('source_type', $value))
             ->when($request->input('search'), function ($q, $value) {
                 $q->whereHas('user', function ($sub) use ($value) {
@@ -153,7 +155,12 @@ class ScoreController extends Controller
                 ->where('is_active', true)
                 ->orderBy('student_id')
                 ->get(['id', 'name', 'student_id', 'class_name', 'role']),
-            'filters' => $request->only(['category_id', 'semester_id', 'source_type', 'search']),
+            'filters' => [
+                'category_id' => $request->input('category_id'),
+                'semester_id' => $semesterId ?? 'all',
+                'source_type' => $request->input('source_type'),
+                'search' => $request->input('search'),
+            ],
         ]);
     }
 

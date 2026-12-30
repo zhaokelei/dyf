@@ -108,8 +108,8 @@ function changePage(url) {
                     <option value="rejected">申诉驳回</option>
                     <option value="all">全部状态</option>
                 </select>
-                <select name="semester_id" class="input !w-auto min-w-[150px]" :value="filters.semester_id ?? ''">
-                    <option value="">全部学期</option>
+                <select name="semester_id" class="input !w-auto min-w-[150px]" :value="filters.semester_id ?? 'all'">
+                    <option value="all">全部学期</option>
                     <option v-for="semester in semesters" :key="semester.id" :value="semester.id">{{ semester.name }}</option>
                 </select>
                 <select v-if="classes.length" name="class_id" class="input !w-auto min-w-[150px]" :value="filters.class_id ?? ''">
