@@ -397,6 +397,223 @@ class SemesterManagementTest extends TestCase
                 ->where('filters.semester_id', $this->second->id));
     }
 
+    public function test_review_counts_follow_viewing_semester(): void
+    {
+        $category = ScoreCategory::where('code', 'volunteer')->firstOrFail();
+
+        $make = function (Semester $semester, string $status, int $count) use ($category): void {
+            for ($i = 0; $i < $count; $i++) {
+                \App\Models\ScoreApplication::create([
+                    'user_id' => $this->student->id,
+                    'category_id' => $category->id,
+                    'semester_id' => $semester->id,
+                    'activity_name' => "{$semester->term}-{$status}-{$i}",
+                    'applied_on' => '2026-10-20',
+                    'description' => '计数测试',
+                    'score' => 0,
+                    'final_score' => $status === 'pending' ? null : 0,
+                    'status' => $status,
+                ]);
+            }
+        };
+
+        // 第一学期：待审 2、通过 3、驳回 4
+        $make($this->first, 'pending', 2);
+        $make($this->first, 'approved', 3);
+        $make($this->first, 'rejected', 4);
+
+        // 第二学期：待审 1、通过 1、驳回 1
+        $make($this->second, 'pending', 1);
+        $make($this->second, 'approved', 1);
+        $make($this->second, 'rejected', 1);
+
+        // 查看第二学期：统计卡与标签计数只统计第二学期
+        $this->actingAs($this->admin)
+            ->post('/semester-viewing', ['semester_id' => $this->second->id])
+            ->assertRedirect();
+
+        $this->actingAs($this->admin)
+            ->get('/admin/review')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('filters.semester_id', $this->second->id)
+                ->where('counts.personal_pending', 1)
+                ->where('counts.approved', 1)
+                ->where('counts.rejected', 1)
+                ->where('personal.total', 1));
+
+        // 查看第一学期
+        $this->actingAs($this->admin)
+            ->post('/semester-viewing', ['semester_id' => $this->first->id])
+            ->assertRedirect();
+
+        $this->actingAs($this->admin)
+            ->get('/admin/review')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('filters.semester_id', $this->first->id)
+                ->where('counts.personal_pending', 2)
+                ->where('counts.approved', 3)
+                ->where('counts.rejected', 4)
+                ->where('personal.total', 2));
+
+        // 筛选“全部学期”：统计恢复为全学期合计
+        $this->actingAs($this->admin)
+            ->get('/admin/review?semester_id=all')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('filters.semester_id', 'all')
+                ->where('counts.personal_pending', 3)
+                ->where('counts.approved', 4)
+                ->where('counts.rejected', 5)
+                ->where('personal.total', 3));
+    }
+
+    public function test_overview_stats_are_scoped_to_semester(): void
+    {
+        $category = ScoreCategory::where('code', 'volunteer')->firstOrFail();
+
+        foreach ([[$this->first, 'pending', 2], [$this->second, 'pending', 1], [$this->first, 'approved', 3], [$this->second, 'approved', 1]] as [$semester, $status, $count]) {
+            for ($i = 0; $i < $count; $i++) {
+                \App\Models\ScoreApplication::create([
+                    'user_id' => $this->student->id,
+                    'category_id' => $category->id,
+                    'semester_id' => $semester->id,
+                    'activity_name' => "overview-{$semester->term}-{$status}-{$i}",
+                    'applied_on' => '2026-10-20',
+                    'description' => '统计测试',
+                    'score' => 0,
+                    'status' => $status,
+                ]);
+            }
+        }
+
+        foreach ([$this->first, $this->second] as $semester) {
+            $record = \App\Models\ScoreRecord::create([
+                'user_id' => $this->student->id,
+                'category_id' => $category->id,
+                'semester_id' => $semester->id,
+                'score' => -2,
+                'applied_on' => '2026-10-20',
+                'source_type' => 'manual',
+                'description' => '申诉测试扣分',
+                'created_by' => $this->admin->id,
+            ]);
+            \App\Models\Appeal::create([
+                'score_record_id' => $record->id,
+                'user_id' => $this->student->id,
+                'reason' => '申诉',
+                'status' => 'pending',
+            ]);
+        }
+
+        $service = app(\App\Services\ScoreService::class);
+
+        $first = $service->overview([$this->first->id]);
+        $this->assertSame(2, $first['pending_applications']);
+        $this->assertSame(3, $first['approved_applications']);
+        $this->assertSame(1, $first['pending_appeals']);
+
+        $second = $service->overview([$this->second->id]);
+        $this->assertSame(1, $second['pending_applications']);
+        $this->assertSame(1, $second['approved_applications']);
+        $this->assertSame(1, $second['pending_appeals']);
+    }
+
+    public function test_dashboard_and_statistics_follow_viewing_semester(): void
+    {
+        if (! $this->usingMysql()) {
+            $this->markTestSkipped('工作台与数据统计使用 MySQL 的 DATE_FORMAT 查询，仅在 MySQL 测试库验证。');
+        }
+
+        $category = ScoreCategory::where('code', 'volunteer')->firstOrFail();
+
+        foreach ([[$this->first, 'pending', 2], [$this->second, 'pending', 1]] as [$semester, $status, $count]) {
+            for ($i = 0; $i < $count; $i++) {
+                \App\Models\ScoreApplication::create([
+                    'user_id' => $this->student->id,
+                    'category_id' => $category->id,
+                    'semester_id' => $semester->id,
+                    'activity_name' => "dash-{$semester->term}-{$i}",
+                    'applied_on' => '2026-10-20',
+                    'description' => '工作台测试',
+                    'score' => 0,
+                    'status' => $status,
+                ]);
+            }
+        }
+
+        foreach ([[$this->first, 5], [$this->second, 3]] as [$semester, $score]) {
+            $record = \App\Models\ScoreRecord::create([
+                'user_id' => $this->student->id,
+                'category_id' => $category->id,
+                'semester_id' => $semester->id,
+                'score' => $score,
+                'applied_on' => '2026-10-20',
+                'source_type' => 'manual',
+                'description' => '加分',
+                'created_by' => $this->admin->id,
+            ]);
+            $deduct = \App\Models\ScoreRecord::create([
+                'user_id' => $this->student->id,
+                'category_id' => $category->id,
+                'semester_id' => $semester->id,
+                'score' => -1,
+                'applied_on' => '2026-10-20',
+                'source_type' => 'manual',
+                'description' => '扣分',
+                'created_by' => $this->admin->id,
+            ]);
+            \App\Models\Appeal::create([
+                'score_record_id' => $deduct->id,
+                'user_id' => $this->student->id,
+                'reason' => '申诉',
+                'status' => 'pending',
+            ]);
+        }
+
+        // 查看第二学期
+        $this->actingAs($this->admin)
+            ->post('/semester-viewing', ['semester_id' => $this->second->id])
+            ->assertRedirect();
+
+        $this->actingAs($this->admin)
+            ->get('/dashboard')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('currentSemester.id', $this->second->id)
+                ->where('overview.pending_applications', 1)
+                ->where('overview.pending_appeals', 1)
+                ->where('overview.approved_applications', 0)
+                ->has('pendingApplications', 1)
+                ->has('pendingGroups', 0)
+                ->has('pendingAppeals', 1));
+
+        $this->actingAs($this->admin)
+            ->get('/admin/statistics')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('period.semester_ids', [$this->second->id])
+                ->where('overview.pending_applications', 1)
+                ->where('overview.pending_appeals', 1)
+                ->where('overview.approved_applications', 0));
+
+        // 查看第一学期
+        $this->actingAs($this->admin)
+            ->post('/semester-viewing', ['semester_id' => $this->first->id])
+            ->assertRedirect();
+
+        $this->actingAs($this->admin)
+            ->get('/dashboard')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('currentSemester.id', $this->first->id)
+                ->where('overview.pending_applications', 2)
+                ->where('overview.pending_appeals', 1)
+                ->has('pendingApplications', 2)
+                ->has('pendingAppeals', 1));
+    }
+
     private function usingMysql(): bool
     {
         return \Illuminate\Support\Facades\DB::connection()->getDriverName() === 'mysql';

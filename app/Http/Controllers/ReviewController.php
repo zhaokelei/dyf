@@ -175,7 +175,7 @@ class ReviewController extends Controller
             'classes' => $classOptions,
             'activities' => $activityOptions,
             'counts' => [
-                ...$this->counts($user, $officerMode),
+                ...$this->counts($user, $officerMode, $semesterId),
                 'manual_total' => $manual->total(),
             ],
             'leaderboard' => $this->reviewerLeaderboard($request, $user, $officerMode),
@@ -818,7 +818,7 @@ class ReviewController extends Controller
         }
     }
 
-    private function counts($user, bool $officerMode = false): array
+    private function counts($user, bool $officerMode = false, ?int $semesterId = null): array
     {
         $personal = ScoreApplication::query();
         $this->scopeReviewableApplications($personal, $user, $officerMode);
@@ -827,6 +827,12 @@ class ReviewController extends Controller
         $officerMode
             ? $this->access->scopeOfficerGroups($groups, $user)
             : $this->access->scopeGroupApplications($groups, $user);
+
+        // 统计卡片与标签计数跟随当前筛选的学期（默认即查看学期；全部学期时不过滤）
+        if ($semesterId) {
+            $personal->where('semester_id', $semesterId);
+            $groups->where('semester_id', $semesterId);
+        }
 
         $appeals = Appeal::query();
         $this->access->scopeAppeals($appeals, $user);

@@ -742,7 +742,8 @@ users n─n (college, major, grade)（grade_admin_user）
 - 查看学期：`SemesterStore` 新增 `viewing()/viewingId()/setViewing()/resolveFilter()`（session key `viewing_semester_id`）；`POST /semester-viewing`（auth 组，所有角色）切换查看学期；`HandleInertiaRequests` 共享 `viewingSemester`。
 - 数据页默认跟随查看学期：`PeriodResolver::resolve`（排行榜/数据统计/我的德育分/学生申诉）、`DashboardController`（工作台统计）、`ReviewController`（列表默认筛选、班内排行榜与导出）、`ScoreController::records`（成绩管理列表）、`ApplicationController::index`（我的申请/手工录入）、`AppealController::adminIndex`（申诉审核）。列表筛选未传 `semester_id` 时默认查看学期，传 `all`/空为全部学期（前端下拉 option value 改为 `all`，`filters.semester_id` 返回 `all` 或具体 ID）。写操作（申请提交、活动发布、审核、手工录入、批量扣分、一键调整）仍使用 `Semester::current()`。
 - 前端：`AuthenticatedLayout.vue` 顶栏学期下拉切换器（桌面完整名称、移动端显示“第一/第二学期”，移动端菜单固定定位铺满宽度）+ 历史查看提示条（可一键回到当前学期）；`Semesters/Index.vue` 重写（编辑弹窗、状态徽章、双学期独立日期创建、移动端不换行徽章）；`Dashboard.vue` 提示文案改为“所选学期”。
-- 测试：新增 `tests/Feature/SemesterManagementTest.php`（6 用例，SQLite 下跳过依赖 `DATE_FORMAT` 的 `/dashboard` 断言，MySQL 下完整执行）；全量 SQLite 189 passed / 1606 assertions，MySQL 189 passed / 1632 assertions。
+- 补充（同日）：审核中心 `ReviewController::counts()` 增加学期参数，顶部统计卡（待审个人/集体、累计通过、累计驳回）与标签计数跟随当前筛选学期（默认查看学期；`semester_id=all` 时为全学期合计）；`ScoreService::overview()` 的待审申请/待通过/待处理申诉计数按传入学期过滤；`DashboardController` 管理端待审计数、待审核个人/集体/申诉列表、学生端最近申请与班干部待审计数、教师端集体申请统计均按查看学期过滤（“在校学生”总数不随学期变化）；`StatisticsController` 覆盖的待审/通过计数同步按学期过滤。审核中心扣分卡片文案改为“计入当前学期（不随查看学期切换变化）”。
+- 测试：新增 `tests/Feature/SemesterManagementTest.php`（9 用例，其中依赖 `DATE_FORMAT` 的 `/dashboard`、`/admin/statistics` 断言在 SQLite 下跳过、MySQL 下完整执行）；全量 SQLite 192 passed（1 skipped）/ MySQL 192 passed。
 
 ### 7.18 志愿服务项目（2026-12-30）
 

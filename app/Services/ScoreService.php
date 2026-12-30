@@ -922,19 +922,22 @@ class ScoreService
                 ->whereDoesntHave('members.student', fn ($student) => $student->whereNotIn('id', $restrictUserIds));
         };
 
-        $personalPending = ScoreApplication::query()
-            ->where('status', 'pending')
+        $inSemester = fn ($q) => $q->when(
+            $semesterIds !== null,
+            fn ($sub) => $sub->whereIn('semester_id', $semesterIds)
+        );
+
+        $personalPending = $inSemester(ScoreApplication::query()->where('status', 'pending'))
             ->when($restrictUserIds !== null, fn ($q) => $q->whereIn('user_id', $restrictUserIds))
             ->count();
 
-        $groupPending = $scopeGroups(GroupApplication::query()->where('status', 'pending'))->count();
+        $groupPending = $scopeGroups($inSemester(GroupApplication::query()->where('status', 'pending')))->count();
 
-        $personalApproved = ScoreApplication::query()
-            ->where('status', 'approved')
+        $personalApproved = $inSemester(ScoreApplication::query()->where('status', 'approved'))
             ->when($restrictUserIds !== null, fn ($q) => $q->whereIn('user_id', $restrictUserIds))
             ->count();
 
-        $groupApproved = $scopeGroups(GroupApplication::query()->where('status', 'approved'))->count();
+        $groupApproved = $scopeGroups($inSemester(GroupApplication::query()->where('status', 'approved')))->count();
 
         $studentQuery = User::query()->where('role', 'student')->where('is_active', true)
             ->when($restrictUserIds !== null, fn ($q) => $q->whereIn('id', $restrictUserIds));
@@ -944,6 +947,10 @@ class ScoreService
             'pending_applications' => $personalPending + $groupPending,
             'pending_appeals' => Appeal::query()
                 ->where('status', 'pending')
+                ->when($semesterIds !== null, fn ($q) => $q->whereHas(
+                    'scoreRecord',
+                    fn ($sub) => $sub->whereIn('semester_id', $semesterIds)
+                ))
                 ->when($restrictUserIds !== null, fn ($q) => $q->whereIn('user_id', $restrictUserIds))
                 ->count(),
             'approved_applications' => $personalApproved + $groupApproved,

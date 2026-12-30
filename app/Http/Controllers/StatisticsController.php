@@ -70,8 +70,10 @@ class StatisticsController extends Controller
         $overview = $this->scores->overview($semesterIds, $studentIds);
         $personalScope = ScoreApplication::query();
         $this->access->scopePersonalApplications($personalScope, $user);
+        $personalScope->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'));
         $groupScope = GroupApplication::query();
         $this->access->scopeGroupApplications($groupScope, $user);
+        $groupScope->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'));
         $overview['pending_applications'] = (clone $personalScope)->where('status', 'pending')->count()
             + (clone $groupScope)->where('status', 'pending')->count();
         $overview['approved_applications'] = (clone $personalScope)->where('status', 'approved')->count()

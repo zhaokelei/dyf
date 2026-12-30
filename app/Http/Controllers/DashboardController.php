@@ -95,6 +95,7 @@ class DashboardController extends Controller
                 'summary' => $this->scores->studentSummary($user, $semesterIds),
                 'recentApplications' => $user->applications()
                     ->with(['category:id,name,type', 'semester:id,name'])
+                    ->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'))
                     ->orderByDesc('created_at')
                     ->limit(5)
                     ->get(),
@@ -110,6 +111,7 @@ class DashboardController extends Controller
                     ])->values(),
                     'officer_pending' => $classmates === [] ? 0 : ScoreApplication::whereIn('user_id', $classmates)
                         ->where('status', 'pending')
+                        ->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'))
                         ->count(),
                 ],
                 'popupAnnouncement' => $popupAnnouncement ? [
@@ -125,7 +127,8 @@ class DashboardController extends Controller
         }
 
         if ($user->isTeacher()) {
-            $applications = $user->groupApplications();
+            $applications = $user->groupApplications()
+                ->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'));
 
             return Inertia::render('Dashboard', [
                 'mode' => 'teacher',
@@ -154,8 +157,10 @@ class DashboardController extends Controller
 
         $personalScope = ScoreApplication::query();
         $this->access->scopePersonalApplications($personalScope, $user);
+        $personalScope->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'));
         $groupScope = GroupApplication::query();
         $this->access->scopeGroupApplications($groupScope, $user);
+        $groupScope->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'));
         $overview['pending_applications'] = (clone $personalScope)->where('status', 'pending')->count()
             + (clone $groupScope)->where('status', 'pending')->count();
         $overview['approved_applications'] = (clone $personalScope)->where('status', 'approved')->count()
@@ -195,6 +200,7 @@ class DashboardController extends Controller
                 ->tap(fn ($q) => $this->access->scopePersonalApplications($q, $user))
                 ->with(['user:id,name,student_id,class_name', 'category:id,name', 'semester:id,name'])
                 ->where('status', 'pending')
+                ->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'))
                 ->latest()
                 ->limit(5)
                 ->get(),
@@ -203,6 +209,7 @@ class DashboardController extends Controller
                 ->with(['teacher:id,name', 'category:id,name', 'semester:id,name'])
                 ->withCount('members')
                 ->where('status', 'pending')
+                ->when($semesterIds, fn ($q) => $q->whereIn('semester_id', $semesterIds), fn ($q) => $q->whereRaw('1 = 0'))
                 ->latest()
                 ->limit(5)
                 ->get(),
@@ -214,6 +221,11 @@ class DashboardController extends Controller
                     'scoreRecord.category:id,name',
                 ])
                 ->where('status', 'pending')
+                ->when(
+                    $semesterIds,
+                    fn ($q) => $q->whereHas('scoreRecord', fn ($sub) => $sub->whereIn('semester_id', $semesterIds)),
+                    fn ($q) => $q->whereRaw('1 = 0')
+                )
                 ->latest()
                 ->limit(5)
                 ->get(),

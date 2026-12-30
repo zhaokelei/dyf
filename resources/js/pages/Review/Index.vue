@@ -539,7 +539,7 @@ function submitBulk() {
 
             <Card v-if="deduction.available" title="扣分" description="为权限范围内的学生录入扣分记录">
                 <div class="rounded-xl bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-500">
-                    仅可选择扣分类别；扣分将直接计入当前学期，并记录操作人。
+                    仅可选择扣分类别；扣分将直接计入当前学期（不随“查看学期”切换变化），并记录操作人。
                     {{ isOfficer ? '班干部不能为本人扣分。' : '扣分范围以你的管理权限为限。' }}
                 </div>
                 <dl class="mt-3 space-y-2 text-xs">
@@ -548,7 +548,7 @@ function submitBulk() {
                         <dd class="font-medium text-slate-700">{{ (deduction.students ?? []).length }} 人</dd>
                     </div>
                     <div class="flex items-center justify-between gap-2">
-                        <dt class="text-slate-400">当前学期</dt>
+                        <dt class="text-slate-400">计入当前学期</dt>
                         <dd class="max-w-[65%] truncate text-right font-medium text-slate-700">{{ deduction.semester?.name ?? '未设置' }}</dd>
                     </div>
                 </dl>
