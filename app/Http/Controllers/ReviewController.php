@@ -11,6 +11,7 @@ use App\Models\ScoreApplication;
 use App\Models\ScoreCategory;
 use App\Models\ScoreRecord;
 use App\Models\User;
+use App\Models\VolunteerProgram;
 use App\Services\ExportService;
 use App\Services\LeaderboardExportService;
 use App\Services\ScoreService;
@@ -69,7 +70,7 @@ class ReviewController extends Controller
         $this->scopeReviewableApplications($personalQuery, $user, $officerMode);
 
         $personal = $personalQuery
-            ->with(['user:id,name,student_id,class_id,class_name,college,grade,role', 'category:id,name,code,type', 'activity:id,teacher_id,title', 'semester:id,name', 'reviewer:id,name', 'evidences:id,score_application_id,name,sort_order'])
+            ->with(['user:id,name,student_id,class_id,class_name,college,grade,role', 'category:id,name,code,type', 'volunteerProgram:id,name,required_count,bonus_score', 'activity:id,teacher_id,title', 'semester:id,name', 'reviewer:id,name', 'evidences:id,score_application_id,name,sort_order'])
             ->when($status !== 'all', fn ($q) => $q->where('status', $status))
             ->when($semesterId, fn ($q) => $q->where('semester_id', $semesterId))
             ->when($categoryId, fn ($q) => $q->where('category_id', $categoryId))
@@ -165,6 +166,11 @@ class ReviewController extends Controller
             'perPage' => $page['per_page'],
             'semesters' => Semester::orderByDesc('academic_year')->orderBy('term')->get(['id', 'name', 'is_current']),
             'categories' => ScoreCategory::orderBy('sort_order')->get(['id', 'name', 'code', 'type']),
+            'volunteerPrograms' => VolunteerProgram::query()
+                ->where('is_active', true)
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get(['id', 'name', 'required_count', 'bonus_score']),
             'classes' => $classOptions,
             'activities' => $activityOptions,
             'counts' => [
@@ -493,11 +499,13 @@ class ReviewController extends Controller
             'review_comment' => ['nullable', 'string', 'max:1000'],
             'category_id' => ['nullable', 'integer'],
             'activity_name' => ['nullable', 'string', 'max:200'],
+            'volunteer_program_id' => ['nullable', 'integer'],
         ], [], [
             'final_score' => '核定分值',
             'review_comment' => '审核意见',
             'category_id' => '活动类别',
             'activity_name' => '活动名称',
+            'volunteer_program_id' => '志愿服务项目',
         ]);
 
         $this->scores->approveApplication(
@@ -506,7 +514,8 @@ class ReviewController extends Controller
             $isVolunteer ? 0 : (float) $data['final_score'],
             $data['review_comment'] ?? null,
             $category->id,
-            $data['activity_name'] ?? null
+            $data['activity_name'] ?? null,
+            $isVolunteer ? ($request->integer('volunteer_program_id') ?: null) : null
         );
 
         return back()->with('success', '审核通过，已生成德育分记录。');
@@ -640,11 +649,13 @@ class ReviewController extends Controller
             'review_comment' => ['nullable', 'string', 'max:1000'],
             'category_id' => ['nullable', 'integer'],
             'activity_name' => ['nullable', 'string', 'max:200'],
+            'volunteer_program_id' => ['nullable', 'integer'],
         ], [], [
             'final_score' => '核定分值',
             'review_comment' => '审核意见',
             'category_id' => '活动类别',
             'activity_name' => '活动名称',
+            'volunteer_program_id' => '志愿服务项目',
         ]);
 
         $this->scores->updateApprovedApplication(
@@ -653,7 +664,8 @@ class ReviewController extends Controller
             $isVolunteer ? 0 : (float) $data['final_score'],
             $data['review_comment'] ?? null,
             $category->id,
-            $data['activity_name'] ?? null
+            $data['activity_name'] ?? null,
+            $isVolunteer ? ($request->integer('volunteer_program_id') ?: null) : null
         );
 
         return back()->with('success', '已保存修改，学生德育分已同步更新。');

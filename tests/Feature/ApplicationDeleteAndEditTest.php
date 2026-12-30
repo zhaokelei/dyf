@@ -14,6 +14,7 @@ use App\Models\ScoreRecord;
 use App\Models\Semester;
 use App\Models\User;
 use App\Services\ScoreService;
+use App\Models\VolunteerProgram;
 use App\Support\VolunteerRule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -348,6 +349,7 @@ class ApplicationDeleteAndEditTest extends TestCase
             $application = ScoreApplication::create([
                 'user_id' => $student->id,
                 'category_id' => $volunteer->id,
+                'volunteer_program_id' => VolunteerProgram::query()->where('name', '志愿服务')->value('id'),
                 'semester_id' => $this->semester->id,
                 'activity_name' => '志愿活动 '.$i,
                 'applied_on' => '2026-10-20',

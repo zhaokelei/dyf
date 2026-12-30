@@ -9,6 +9,7 @@ class ScoreRecord extends Model
     protected $fillable = [
         'user_id',
         'category_id',
+        'volunteer_program_id',
         'semester_id',
         'score',
         'applied_on',
@@ -43,6 +44,11 @@ class ScoreRecord extends Model
     public function semester()
     {
         return $this->belongsTo(Semester::class);
+    }
+
+    public function volunteerProgram()
+    {
+        return $this->belongsTo(VolunteerProgram::class, 'volunteer_program_id');
     }
 
     public function creator()

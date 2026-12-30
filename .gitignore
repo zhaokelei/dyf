@@ -70,3 +70,6 @@ Thumbs.db
 
 # 本地压缩包
 /*.zip
+
+# 项目本地记忆（不纳入仓库）
+/.workbuddy/

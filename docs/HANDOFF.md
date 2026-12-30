@@ -406,7 +406,15 @@ runtime\php\php.exe artisan serve --host=0.0.0.0 --port=8080
 
 #### `score_categories`
 `id`、`name`、`type`(`add`/`deduct`)、`code` unique nullable、`description`、`default_score`、`max_score`、`sort_order`、`is_active`、timestamps。
-`code='volunteer'` 表示志愿服务类别，触发“每 4 次 +6 分”规则。
+`code='volunteer'` 表示志愿服务类别，触发志愿服务项目规则。
+
+#### `volunteer_programs`（志愿服务项目，2026-12-30 新增）
+`id`、`name`(50, unique)、`required_count`(unsignedInt，需完成次数，1–50)、`bonus_score` decimal(6,1)（完成后自动加分，0.5 步进）、`sort_order`、`is_active`、timestamps。
+- 迁移 `2026_12_30_000001` 自动创建默认项目“志愿服务（4 次 / +6 分）”，并把历史 `score_applications`（志愿服务类别）与 `source_type='volunteer_bonus'` 的 `score_records` 回填到该项目。
+- `score_applications.volunteer_program_id`、`score_records.volunteer_program_id`（nullable，带索引，无数据库外键约束）：申请所属项目、奖励记录所属项目。
+- 每个项目独立统计该学生本学期 `approved` 次数；达到 `required_count` 时自动生成一条 `source_type='volunteer_bonus'` 记录（`volunteer_program_id` 指向项目，描述含项目名）。达到次数后该学生本学期不能再申请/通过该项目。
+- 已通过志愿服务申请不能改类别或更换项目（需先取消通过）；非志愿申请改为志愿服务类别时必须指定项目。
+- 项目有申请或奖励记录时不可删除，只能停用；未使用的项目可删除。
 
 #### `settings`
 `id`、`key` unique、`value` text、timestamps。
@@ -493,7 +501,7 @@ users n─n (college, major, grade)（grade_admin_user）
 - 总分：`max(0, base_score + SUM(正分) - ABS(SUM(负分)))`。
 - 个人申请通过：按 `final_score`（未填则 `score`）生成一条 `source_type=personal`。
 - 集体申请通过：每位成员按各自 `final_score`（未填则 `score`）生成 `source_type=group`。
-- 志愿服务：同一学生同一学期第 4 次通过时自动生成 `source_type=volunteer_bonus` +6；后续每次 +6，但有学期上限（见 `VolunteerRule`）。
+- 志愿服务：按项目独立计次，每个项目该学生本学期 `approved` 次数达到项目 `required_count` 时自动生成一条 `source_type=volunteer_bonus`（`volunteer_program_id` 指向项目，分值 = 项目 `bonus_score`）；达到次数后该项目本学期不可再申请/通过；撤销/删除导致次数不足时撤销该项目奖励（见 `VolunteerRule`、`ScoreService`）。
 - 撤销/取消通过：写 `revoked_at`，不物理删除；手工记录可由管理员永久删除。
 - 修改已通过个人申请的分值：同步更新对应成绩记录，并写审计日志。
 
@@ -725,6 +733,17 @@ users n─n (college, major, grade)（grade_admin_user）
 
 > 每次功能更新必须同步 `INSTALL.md` 验收清单；`install.php` 仅在安装步骤/环境要求变化时修改。
 
+### 7.18 志愿服务项目（2026-12-30）
+
+- 数据：`volunteer_programs` 表；`score_applications.volunteer_program_id`、`score_records.volunteer_program_id`；迁移含默认项目与历史数据回填（见 6.2）。
+- 后台：`/admin/categories` 页面“志愿服务”行新增项目数徽标与心形按钮，弹窗内可添加/编辑/删除项目（名称、需完成次数、加分分值、排序、启用）；接口 `POST/PUT/DELETE /admin/categories/volunteer-programs[/{id}]`（`VolunteerProgramController`，仅 `role:admin`），写审计 `create/update/delete_volunteer_program`。`CategoryController::index` 下发 `volunteerPrograms`（含申请/奖励记录计数）。
+- 规则：`VolunteerRule` 改为按 `VolunteerProgram` 计次：`approvedCount / limitReached / bonusAwarded / progress / overview`；`bonusAwarded` 第三参数可选（缺省取第一个启用项目，兼容旧调用）。
+- 计分：`ScoreService::approveApplication` 增加 `volunteerProgramId` 参数，通过志愿服务时解析项目、校验该项目本学期次数上限、写入 `volunteer_program_id`；达标生成项目奖励记录。`cancelApplicationApproval` / `deleteApplication` 按项目撤销奖励（`revokeVolunteerBonusIfUnqualified` 现需传项目；集体申请分支已移除，因为集体申请不能用志愿服务类别）。`updateApprovedApplication` 限制：已通过志愿服务申请不能换项目/改类别，非志愿已通过申请不能改为志愿服务类别。
+- 申请：`ApplicationController::create` 下发 `volunteer.programs`（每个启用项目的进度）；`store` 要求志愿服务申请带启用的 `volunteer_program_id`，按项目校验上限，错误字段为 `volunteer_program_id`；`Applications/Create.vue` 选择志愿服务类别后展示项目下拉、规则与进度，按项目选择后自动带出活动名称（为空时）。
+- 审核：`ReviewController::index` 个人申请带 `volunteerProgram` 关联并下发启用项目列表 `volunteerPrograms`；`approvePersonal` / `updateApprovedPersonal` 接收 `volunteer_program_id`；`Review/Index.vue` 审核弹窗可查看/选择项目，已通过志愿服务申请锁定类别/项目。
+- 测试：新增 `tests/Feature/VolunteerProgramTest.php`（9 用例）；既有 `VolunteerRuleTest`、`ApplicationDeleteAndEditTest`、`ReviewActionsAndStudentGroupsTest`、`ReviewExportAndScoreEditTest` 的志愿服务用例补 `volunteer_program_id` 并改用 `volunteer.programs.*` 断言。全量 183 passed / 1473 assertions（SQLite 与本地 MySQL/MariaDB 测试库各跑一遍均通过）；MySQL 下另做了管理员建项目、学生按项目申请、审核通过、达标自动加分与取消撤销的页面/接口冒烟。
+- 注意：本地临时用 SQLite 启动时，`DashboardController` 的 `DATE_FORMAT` 查询会报“no such function: DATE_FORMAT”（历史代码只适配 MySQL，与本次改动无关，未改）。
+
 ---
 
 ## 8. 测试与构建
@@ -878,7 +897,8 @@ runtime/php/php.exe vendor/bin/pint
 | 记录数含义 | `summary.record_count` 只统计有效记录，已撤销单独计数；页面已同时展示 |
 | 证明材料 | 存 `storage/app/private`，不在 `public`；迁移/换服务器必须连同 `storage` 一起复制，否则历史图片 404 |
 | 会话强制失效 | 依赖 file session 清理；若切换到数据库/Redis 驱动需重写清理逻辑 |
-| 志愿规则 | `VolunteerRule` 有学期上限与自动 +6，改动时必须补回归测试（撤销/删除/申诉联动） |
+| 志愿规则 | `VolunteerRule` 按志愿服务项目独立计次与加分（默认项目 4 次 +6）；改动时需补回归测试（撤销/删除/重新通过联动） |
+| 志愿服务项目 | 迁移 `2026_12_30_000001` 必须随代码执行 `migrate --force`；回填依赖 `score_categories.code='volunteer'`；表 `volunteer_programs` 已加入 `install.php` 的 requiredTables |
 | 部署凭据脚本 | 历史 `deploy_*.py` 含凭据读取逻辑，不应提交新密码，也不应把 `.env` 纳入仓库 |
 | 旧仓库历史 | 旧公开提交中曾出现敏感 SQL/xlsx；根目录已重写，但旧 GitHub 提交 SHA 在 GC 前仍可能可访问，建议所有者轮换相关密钥 |
 | 备份完整性 | 备份只打包站点目录；数据库需另行 `mysqldump`。恢复时站点文件与数据库时间点必须匹配 |
@@ -922,6 +942,15 @@ runtime/php/php.exe vendor/bin/pint
 ---
 
 ## 12. 本轮改动文件清单（便于 code review）
+
+### 2026-12-30 志愿服务项目（本轮）
+- 后端新增：`database/migrations/2026_12_30_000001_create_volunteer_programs_table.php`、`app/Models/VolunteerProgram.php`、`app/Http/Controllers/VolunteerProgramController.php`
+- 后端修改：`app/Support/VolunteerRule.php`（按项目计次）、`app/Services/ScoreService.php`（项目校验/奖励/撤销）、`app/Models/ScoreApplication.php`、`app/Models/ScoreRecord.php`、`app/Http/Controllers/CategoryController.php`、`app/Http/Controllers/ApplicationController.php`、`app/Http/Controllers/ReviewController.php`、`routes/web.php`、`public/install.php`
+- 前端：`resources/js/pages/Categories/Index.vue`（项目数徽标 + 管理弹窗）、`resources/js/pages/Applications/Create.vue`（志愿服务项目选择与规则提示）、`resources/js/pages/Review/Index.vue`（审核弹窗项目展示/选择）
+- 测试：`tests/Feature/VolunteerProgramTest.php`（新增）；`VolunteerRuleTest`、`ApplicationDeleteAndEditTest`、`ReviewActionsAndStudentGroupsTest`、`ReviewExportAndScoreEditTest`（适配项目）
+- 文档：`INSTALL.md`（验收 34–38）、`README.md`、`docs/HANDOFF.md`
+
+### 上一轮（活动发布、批量扣分、审核改类别与排序）
 
 后端：
 - `app/Http/Controllers/ActivityController.php`（辅导员发布/停止/详情/改名/删除活动）

@@ -9,6 +9,7 @@ class ScoreApplication extends Model
     protected $fillable = [
         'user_id',
         'category_id',
+        'volunteer_program_id',
         'activity_id',
         'semester_id',
         'activity_name',
@@ -52,6 +53,11 @@ class ScoreApplication extends Model
     public function activity()
     {
         return $this->belongsTo(Activity::class);
+    }
+
+    public function volunteerProgram()
+    {
+        return $this->belongsTo(VolunteerProgram::class, 'volunteer_program_id');
     }
 
     public function reviewer()

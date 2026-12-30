@@ -11,6 +11,7 @@ use App\Models\ScoreRecord;
 use App\Models\Semester;
 use App\Models\Setting;
 use App\Models\User;
+use App\Models\VolunteerProgram;
 use App\Support\VolunteerRule;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -81,9 +82,10 @@ class ScoreService
         float $finalScore,
         ?string $comment = null,
         ?int $categoryId = null,
-        ?string $activityName = null
+        ?string $activityName = null,
+        ?int $volunteerProgramId = null
     ): void {
-        DB::transaction(function () use ($application, $reviewer, $finalScore, $comment, $categoryId, $activityName) {
+        DB::transaction(function () use ($application, $reviewer, $finalScore, $comment, $categoryId, $activityName, $volunteerProgramId) {
             $application = ScoreApplication::lockForUpdate()->find($application->id);
 
             if (! $application || $application->status !== 'pending') {
@@ -97,21 +99,23 @@ class ScoreService
             $oldCategoryId = (int) $application->category_id;
             $oldName = $application->activity_name;
             $isVolunteer = $category->isVolunteer();
+            $program = null;
 
             if ($isVolunteer) {
+                $program = $this->resolveVolunteerProgram($application, $volunteerProgramId);
+
                 User::query()->whereKey($application->user_id)->lockForUpdate()->first();
 
-                $alreadyApproved = ScoreApplication::query()
-                    ->where('user_id', $application->user_id)
-                    ->where('category_id', $category->id)
-                    ->where('semester_id', $application->semester_id)
-                    ->where('status', 'approved')
-                    ->whereKeyNot($application->id)
-                    ->count();
+                $alreadyApproved = VolunteerRule::approvedCount(
+                    $application->user_id,
+                    $application->semester_id,
+                    $program,
+                    $application->id
+                );
 
-                if ($alreadyApproved >= VolunteerRule::REQUIRED_COUNT) {
+                if ($alreadyApproved >= $program->required_count) {
                     throw ValidationException::withMessages([
-                        'status' => '该学生本学期志愿服务已达到 4 次上限，不能再通过。',
+                        'status' => "该学生本学期「{$program->name}」已通过 {$program->required_count} 次，已达上限，不能再通过。",
                     ]);
                 }
 
@@ -123,6 +127,7 @@ class ScoreService
             $application->update([
                 'status' => 'approved',
                 'category_id' => $category->id,
+                'volunteer_program_id' => $program?->id,
                 'activity_name' => $name,
                 'final_score' => abs($finalScore),
                 'reviewer_id' => $reviewer->id,
@@ -142,8 +147,8 @@ class ScoreService
                 'created_by' => $reviewer->id,
             ]);
 
-            if ($isVolunteer) {
-                $this->grantVolunteerBonus($application, $reviewer, $category);
+            if ($isVolunteer && $program) {
+                $this->grantVolunteerBonus($application, $reviewer, $category, $program);
             }
 
             $this->audit($reviewer, 'approve_application', $application, [
@@ -152,8 +157,29 @@ class ScoreService
                 'new_category_id' => $category->id,
                 'old_activity_name' => $oldName,
                 'new_activity_name' => $name,
+                'volunteer_program_id' => $program?->id,
             ]);
         });
+    }
+
+    private function resolveVolunteerProgram(ScoreApplication $application, ?int $requestedProgramId): VolunteerProgram
+    {
+        $programId = $requestedProgramId ?: (int) $application->volunteer_program_id;
+        $program = $programId ? VolunteerProgram::query()->find($programId) : null;
+
+        if (! $program) {
+            throw ValidationException::withMessages([
+                'volunteer_program_id' => '请选择该志愿服务申请对应的志愿服务项目。',
+            ]);
+        }
+
+        if (! $program->is_active && $requestedProgramId && (int) $requestedProgramId !== (int) $application->volunteer_program_id) {
+            throw ValidationException::withMessages([
+                'volunteer_program_id' => '所选志愿服务项目已停用，请刷新页面后重试。',
+            ]);
+        }
+
+        return $program;
     }
 
     private function resolveCategory(ScoreApplication $application, ?int $categoryId): ScoreCategory
@@ -185,33 +211,44 @@ class ScoreService
     private function grantVolunteerBonus(
         ScoreApplication $application,
         User $reviewer,
-        ScoreCategory $category
+        ScoreCategory $category,
+        VolunteerProgram $program
     ): void {
-        $approved = VolunteerRule::approvedCount($application->user_id, $application->semester_id);
+        $approved = VolunteerRule::approvedCount($application->user_id, $application->semester_id, $program);
 
-        if ($approved < VolunteerRule::REQUIRED_COUNT) {
+        if ($approved < $program->required_count) {
             return;
         }
 
-        if (VolunteerRule::bonusAwarded($application->user_id, $application->semester_id)) {
+        if (VolunteerRule::bonusAwarded($application->user_id, $application->semester_id, $program)) {
             return;
         }
+
+        $bonusScore = (float) $program->bonus_score;
 
         ScoreRecord::create([
             'user_id' => $application->user_id,
             'category_id' => $category->id,
+            'volunteer_program_id' => $program->id,
             'semester_id' => $application->semester_id,
-            'score' => VolunteerRule::BONUS_SCORE,
+            'score' => $bonusScore,
             'applied_on' => now()->toDateString(),
             'source_type' => VolunteerRule::BONUS_SOURCE,
             'source_id' => $application->semester_id,
-            'description' => '本学期志愿服务已通过 4 次，自动加 6 分',
+            'description' => "本学期「{$program->name}」已完成 {$program->required_count} 次，自动加 {$this->formatScore($bonusScore)} 分",
             'created_by' => $reviewer->id,
         ]);
 
         $this->audit($reviewer, 'volunteer_bonus', $application, [
-            'score' => VolunteerRule::BONUS_SCORE,
+            'score' => $bonusScore,
+            'volunteer_program_id' => $program->id,
+            'program_name' => $program->name,
         ]);
+    }
+
+    private function formatScore(float $score): string
+    {
+        return rtrim(rtrim(number_format($score, 1, '.', ''), '0'), '.');
     }
 
     public function rejectApplication(
@@ -245,9 +282,10 @@ class ScoreService
         float $finalScore,
         ?string $comment = null,
         ?int $categoryId = null,
-        ?string $activityName = null
+        ?string $activityName = null,
+        ?int $volunteerProgramId = null
     ): void {
-        DB::transaction(function () use ($application, $reviewer, $finalScore, $comment, $categoryId, $activityName) {
+        DB::transaction(function () use ($application, $reviewer, $finalScore, $comment, $categoryId, $activityName, $volunteerProgramId) {
             $application = ScoreApplication::lockForUpdate()->find($application->id);
 
             if (! $application || $application->status !== 'approved') {
@@ -256,13 +294,33 @@ class ScoreService
                 ]);
             }
 
+            $wasVolunteer = (bool) $application->category?->isVolunteer();
             $category = $this->resolveCategory($application, $categoryId);
             $name = $this->resolveActivityName($application, $activityName);
             $oldCategoryId = (int) $application->category_id;
             $oldName = $application->activity_name;
+            $isVolunteer = $category->isVolunteer();
 
-            if ($category->isVolunteer()) {
+            if ($isVolunteer) {
+                if (! $wasVolunteer) {
+                    throw ValidationException::withMessages([
+                        'category_id' => '已通过的申请不能改为志愿服务类别，请先取消通过后重新审核。',
+                    ]);
+                }
+
+                $program = $this->resolveVolunteerProgram($application, $volunteerProgramId);
+
+                if ((int) $program->id !== (int) $application->volunteer_program_id) {
+                    throw ValidationException::withMessages([
+                        'volunteer_program_id' => '已通过的志愿服务申请不能更换志愿服务项目，请先取消通过后重新审核。',
+                    ]);
+                }
+
                 $finalScore = 0;
+            } elseif ($wasVolunteer) {
+                throw ValidationException::withMessages([
+                    'category_id' => '志愿服务申请不能改为其他类别，请先取消通过后重新审核。',
+                ]);
             }
 
             $signedScore = $category->isDeduct() ? -abs($finalScore) : abs($finalScore);
@@ -475,12 +533,14 @@ class ScoreService
                 'reviewed_at' => null,
             ]);
 
-            if ($category?->isVolunteer()) {
+            if ($category?->isVolunteer() && $application->volunteerProgram) {
                 $this->revokeVolunteerBonusIfUnqualified(
                     $application->user_id,
                     $application->semester_id,
                     $actor,
-                    $application
+                    $application->volunteerProgram,
+                    $application,
+                    $application->id
                 );
             }
 
@@ -525,16 +585,6 @@ class ScoreService
 
             foreach ($members as $member) {
                 $member->update(['final_score' => null]);
-
-                if ($category?->isVolunteer()) {
-                    User::query()->whereKey($member->student_id)->lockForUpdate()->first();
-                    $this->revokeVolunteerBonusIfUnqualified(
-                        $member->student_id,
-                        $application->semester_id,
-                        $actor,
-                        $application
-                    );
-                }
             }
 
             $application->update([
@@ -591,11 +641,12 @@ class ScoreService
                     $revoked++;
                 }
 
-                if ($category?->isVolunteer()) {
+                if ($category?->isVolunteer() && $application->volunteerProgram) {
                     $this->revokeVolunteerBonusIfUnqualified(
                         $application->user_id,
                         $application->semester_id,
                         $actor,
+                        $application->volunteerProgram,
                         $application,
                         $application->id
                     );
@@ -664,16 +715,6 @@ class ScoreService
 
                 foreach ($members as $member) {
                     $member->update(['final_score' => null]);
-
-                    if ($category?->isVolunteer()) {
-                        User::query()->whereKey($member->student_id)->lockForUpdate()->first();
-                        $this->revokeVolunteerBonusIfUnqualified(
-                            $member->student_id,
-                            $application->semester_id,
-                            $actor,
-                            $application
-                        );
-                    }
                 }
             }
 
@@ -717,10 +758,11 @@ class ScoreService
         int $userId,
         int $semesterId,
         User $actor,
+        VolunteerProgram $program,
         $target = null,
         ?int $excludeApplicationId = null
     ): void {
-        if (VolunteerRule::approvedCount($userId, $semesterId, $excludeApplicationId) >= VolunteerRule::REQUIRED_COUNT) {
+        if (VolunteerRule::approvedCount($userId, $semesterId, $program, $excludeApplicationId) >= $program->required_count) {
             return;
         }
 
@@ -728,6 +770,7 @@ class ScoreService
             ->where('user_id', $userId)
             ->where('semester_id', $semesterId)
             ->where('source_type', VolunteerRule::BONUS_SOURCE)
+            ->where('volunteer_program_id', $program->id)
             ->whereNull('revoked_at')
             ->lockForUpdate()
             ->get();
@@ -736,13 +779,15 @@ class ScoreService
             $record->update([
                 'revoked_at' => now(),
                 'revoked_by' => $actor->id,
-                'revoke_reason' => '志愿服务已不足 '.VolunteerRule::REQUIRED_COUNT.' 次，撤销奖励分',
+                'revoke_reason' => "「{$program->name}」已完成次数不足 {$program->required_count} 次，撤销奖励分",
             ]);
         }
 
         if ($records->isNotEmpty()) {
             $this->audit($actor, 'revoke_volunteer_bonus', $target, [
-                'score' => -VolunteerRule::BONUS_SCORE,
+                'score' => -(float) $program->bonus_score,
+                'volunteer_program_id' => $program->id,
+                'program_name' => $program->name,
                 'revoked_records' => $records->count(),
             ]);
         }

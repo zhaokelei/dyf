@@ -6,6 +6,7 @@ use App\Models\College;
 use App\Models\Major;
 use App\Models\SchoolClass;
 use App\Models\ScoreApplication;
+use App\Models\VolunteerProgram;
 use App\Models\ScoreCategory;
 use App\Models\ScoreRecord;
 use App\Models\Semester;
@@ -233,6 +234,7 @@ class ReviewExportAndScoreEditTest extends TestCase
         $application = ScoreApplication::create([
             'user_id' => $student->id,
             'category_id' => $volunteer->id,
+            'volunteer_program_id' => VolunteerProgram::query()->where('name', '志愿服务')->value('id'),
             'semester_id' => $this->semester->id,
             'activity_name' => '志愿活动',
             'applied_on' => now()->toDateString(),

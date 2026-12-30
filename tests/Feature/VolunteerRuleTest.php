@@ -7,6 +7,7 @@ use App\Models\ScoreCategory;
 use App\Models\ScoreRecord;
 use App\Models\Semester;
 use App\Models\User;
+use App\Models\VolunteerProgram;
 use App\Services\ScoreService;
 use App\Support\SemesterStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -27,6 +28,8 @@ class VolunteerRuleTest extends TestCase
     private ScoreCategory $volunteer;
 
     private Semester $semester;
+
+    private VolunteerProgram $program;
 
     protected function setUp(): void
     {
@@ -50,6 +53,7 @@ class VolunteerRuleTest extends TestCase
         ]);
 
         $this->volunteer = ScoreCategory::where('code', 'volunteer')->firstOrFail();
+        $this->program = VolunteerProgram::where('name', '志愿服务')->firstOrFail();
 
         $this->semester = Semester::create([
             'academic_year' => '2026-2027',
@@ -68,6 +72,7 @@ class VolunteerRuleTest extends TestCase
 
         $this->post('/applications', [
             'category_id' => $this->volunteer->id,
+            'volunteer_program_id' => $this->program->id,
             'activity_name' => '迎新志愿服务',
             'applied_on' => '2026-10-20',
             'description' => '参加迎新志愿服务',
@@ -77,6 +82,7 @@ class VolunteerRuleTest extends TestCase
         $this->assertDatabaseHas('score_applications', [
             'user_id' => $this->student->id,
             'category_id' => $this->volunteer->id,
+            'volunteer_program_id' => $this->program->id,
             'score' => 0,
             'status' => 'pending',
         ]);
@@ -89,10 +95,11 @@ class VolunteerRuleTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Applications/Create')
-                ->where('volunteer.required_count', 4)
-                ->where('volunteer.bonus_score', 6)
-                ->where('volunteer.approved_count', 0)
-                ->where('volunteer.limit_reached', false));
+                ->where('volunteer.programs.0.id', $this->program->id)
+                ->where('volunteer.programs.0.required_count', 4)
+                ->where('volunteer.programs.0.bonus_score', 6)
+                ->where('volunteer.programs.0.approved_count', 0)
+                ->where('volunteer.programs.0.limit_reached', false));
     }
 
     public function test_four_approved_volunteer_applications_award_six_points_once(): void
@@ -120,6 +127,7 @@ class VolunteerRuleTest extends TestCase
         $this->assertCount(1, $bonus);
         $this->assertSame(6.0, $bonus->first()->score);
         $this->assertSame($this->semester->id, (int) $bonus->first()->semester_id);
+        $this->assertSame($this->program->id, (int) $bonus->first()->volunteer_program_id);
 
         $summary = app(ScoreService::class)->studentSummary($this->student, [$this->semester->id]);
         $this->assertSame(6.0, $summary['add_score']);
@@ -147,12 +155,13 @@ class VolunteerRuleTest extends TestCase
         $this->actingAs($this->student)
             ->post('/applications', [
                 'category_id' => $this->volunteer->id,
+                'volunteer_program_id' => $this->program->id,
                 'activity_name' => '超出上限的申请',
                 'applied_on' => '2026-10-20',
                 'description' => '应被拦截',
                 'evidence' => [UploadedFile::fake()->image('proof.jpg')],
             ])
-            ->assertSessionHasErrors('category_id');
+            ->assertSessionHasErrors('volunteer_program_id');
 
         $this->assertDatabaseMissing('score_applications', [
             'user_id' => $this->student->id,
@@ -183,11 +192,12 @@ class VolunteerRuleTest extends TestCase
             ->get('/applications/create')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('volunteer.approved_count', 0)
-                ->where('volunteer.limit_reached', false));
+                ->where('volunteer.programs.0.approved_count', 0)
+                ->where('volunteer.programs.0.limit_reached', false));
 
         $this->post('/applications', [
             'category_id' => $this->volunteer->id,
+            'volunteer_program_id' => $this->program->id,
             'activity_name' => '新学期志愿服务',
             'applied_on' => '2026-10-20',
             'description' => '新学期可以正常申请',
@@ -226,6 +236,7 @@ class VolunteerRuleTest extends TestCase
         return ScoreApplication::create([
             'user_id' => $this->student->id,
             'category_id' => $this->volunteer->id,
+            'volunteer_program_id' => $this->program->id,
             'semester_id' => $this->semester->id,
             'activity_name' => $name,
             'applied_on' => '2026-10-20',

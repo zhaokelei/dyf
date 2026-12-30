@@ -16,7 +16,7 @@ const props = defineProps({
     currentSemester: { type: Object, default: null },
     selectedCategory: { type: Number, default: null },
     selectedActivity: { type: Number, default: null },
-    volunteer: { type: Object, default: () => ({}) },
+    volunteer: { type: Object, default: () => ({ programs: [] }) },
 });
 
 const page = usePage();
@@ -24,13 +24,12 @@ const page = usePage();
 const now = new Date();
 const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-const initialCategory = props.categories.find(
-    (item) => item.id === props.selectedCategory && !(item.code === 'volunteer' && props.volunteer?.limit_reached),
-) ?? null;
+const initialCategory = props.categories.find((item) => item.id === props.selectedCategory) ?? null;
 
 const form = useForm({
     activity_id: '',
     category_id: initialCategory?.id ?? '',
+    volunteer_program_id: '',
     activity_name: '',
     applied_on: today,
     score: initialCategory?.code === 'volunteer' ? 0 : '',
@@ -46,7 +45,11 @@ const activityLocked = computed(() => chosenActivity.value !== null);
 
 const selected = computed(() => props.categories.find((item) => item.id === form.category_id) ?? null);
 const isVolunteerSelected = computed(() => selected.value?.code === 'volunteer');
-const volunteerLimitReached = computed(() => Boolean(props.volunteer?.limit_reached));
+const volunteerPrograms = computed(() => props.volunteer?.programs ?? []);
+const availablePrograms = computed(() => volunteerPrograms.value.filter((item) => !item.limit_reached));
+const selectedVolunteerProgram = computed(
+    () => volunteerPrograms.value.find((item) => String(item.id) === String(form.volunteer_program_id)) ?? null,
+);
 
 function selectActivity(activity) {
     if (String(activityId.value) === String(activity.id)) {
@@ -57,6 +60,7 @@ function selectActivity(activity) {
 
     activityId.value = activity.id;
     form.category_id = activity.category_id;
+    form.volunteer_program_id = '';
     form.activity_name = activity.title;
     form.applied_on = activity.applied_on;
     form.score = activity.score;
@@ -69,6 +73,7 @@ function selectActivity(activity) {
 function clearActivity() {
     activityId.value = '';
     form.category_id = '';
+    form.volunteer_program_id = '';
     form.activity_name = '';
     form.applied_on = today;
     form.score = '';
@@ -79,16 +84,24 @@ function selectCategory(category) {
         return;
     }
 
-    if (category.code === 'volunteer' && volunteerLimitReached.value) {
-        return;
-    }
-
     form.category_id = category.id;
 
     if (category.code === 'volunteer') {
         form.score = 0;
-    } else if (category.default_score) {
-        form.score = category.default_score;
+    } else {
+        form.volunteer_program_id = '';
+
+        if (category.default_score) {
+            form.score = category.default_score;
+        }
+    }
+}
+
+function onProgramChange() {
+    const program = selectedVolunteerProgram.value;
+
+    if (program && !form.activity_name) {
+        form.activity_name = program.name;
     }
 }
 
@@ -179,10 +192,10 @@ function submit() {
                             v-for="category in categories"
                             :key="category.id"
                             type="button"
-                            :disabled="activityLocked || (category.code === 'volunteer' && volunteerLimitReached)"
+                            :disabled="activityLocked"
                             :class="[
                                 'relative rounded-xl border p-4 text-left transition',
-                                activityLocked || (category.code === 'volunteer' && volunteerLimitReached)
+                                activityLocked
                                     ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-70'
                                     : form.category_id === category.id
                                         ? 'border-brand-500 bg-brand-50/40 ring-2 ring-brand-500/15'
@@ -199,15 +212,16 @@ function submit() {
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="text-sm font-semibold text-slate-800">{{ category.name }}</span>
                                 <Badge :status="category.type" />
-                                <span v-if="category.code === 'volunteer' && volunteerLimitReached" class="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-medium text-rose-600">
-                                    已达上限
+                                <span v-if="category.code === 'volunteer' && !availablePrograms.length" class="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-medium text-rose-600">
+                                    暂无可申请项目
                                 </span>
                             </div>
                             <p class="mt-1.5 text-xs leading-relaxed text-slate-500">{{ category.description || '暂无说明' }}</p>
                             <p v-if="category.code === 'volunteer'" class="mt-2 text-[11px] text-amber-600">
-                                本学期已通过 {{ volunteer.approved_count ?? 0 }}/{{ volunteer.required_count ?? 4 }} 次
-                                <span v-if="volunteerLimitReached"> · 已达上限，不可再申请</span>
-                                <span v-else> · 满 {{ volunteer.required_count ?? 4 }} 次自动加 {{ volunteer.bonus_score ?? 6 }} 分</span>
+                                <template v-if="volunteerPrograms.length">
+                                    共 {{ volunteerPrograms.length }} 个志愿服务项目 · 本学期可申请 {{ availablePrograms.length }} 个，按项目独立计次加分
+                                </template>
+                                <template v-else>暂无可申请的志愿服务项目，请联系管理员</template>
                             </p>
                             <p v-else class="mt-2 text-[11px] text-slate-400">
                                 <span v-if="category.default_score">参考分值 {{ category.default_score }} 分</span>
@@ -280,14 +294,34 @@ function submit() {
                             </div>
                         </Field>
 
-                        <div v-else class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-700">
-                            <p class="font-medium">志愿服务申请固定为 0 分，无需填写分值。</p>
-                            <p class="mt-1">
-                                本学期已通过 {{ volunteer.approved_count ?? 0 }}/{{ volunteer.required_count ?? 4 }} 次，
-                                满 {{ volunteer.required_count ?? 4 }} 次后系统自动加 {{ volunteer.bonus_score ?? 6 }} 分；
-                                达到上限后不可再申请，新学期自动重置。
-                            </p>
-                        </div>
+                        <template v-else>
+                            <Field label="志愿服务项目" :error="form.errors.volunteer_program_id" required hint="选择本次参加的志愿服务项目，每个项目独立计次">
+                                <select v-model="form.volunteer_program_id" class="input" @change="onProgramChange">
+                                    <option value="">请选择志愿服务项目</option>
+                                    <option
+                                        v-for="program in volunteerPrograms"
+                                        :key="program.id"
+                                        :value="program.id"
+                                        :disabled="program.limit_reached"
+                                    >
+                                        {{ program.name }}（完成 {{ program.required_count }} 次加 {{ program.bonus_score }} 分）{{ program.limit_reached ? ' · 已达上限' : '' }}
+                                    </option>
+                                </select>
+                            </Field>
+
+                            <div class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-700">
+                                <template v-if="selectedVolunteerProgram">
+                                    <p class="font-medium">「{{ selectedVolunteerProgram.name }}」：本次申请计 0 分，完成 {{ selectedVolunteerProgram.required_count }} 次后系统自动加 {{ selectedVolunteerProgram.bonus_score }} 分。</p>
+                                    <p class="mt-1">
+                                        本学期已通过 {{ selectedVolunteerProgram.approved_count }}/{{ selectedVolunteerProgram.required_count }} 次
+                                        <span v-if="selectedVolunteerProgram.limit_reached"> · 已达上限，不可再申请该项目</span>
+                                        <span v-else> · 还需 {{ selectedVolunteerProgram.required_count - selectedVolunteerProgram.approved_count }} 次</span>
+                                    </p>
+                                </template>
+                                <p v-else-if="!volunteerPrograms.length">暂无可申请的志愿服务项目，请联系管理员在类别管理中维护。</p>
+                                <p v-else>请选择志愿服务项目；每个项目独立计次，完成设定次数后自动加分，新学期重新计次。</p>
+                            </div>
+                        </template>
 
                         <Field label="申请说明" :error="form.errors.description" required hint="请补充活动时间及本人参与情况">
                             <textarea
@@ -338,6 +372,10 @@ function submit() {
                             <dt class="text-slate-500">类别</dt>
                             <dd class="font-medium text-slate-800">{{ selected?.name ?? '未选择' }}</dd>
                         </div>
+                        <div v-if="isVolunteerSelected" class="flex items-center justify-between gap-3">
+                            <dt class="text-slate-500">志愿服务项目</dt>
+                            <dd class="max-w-[65%] truncate text-right font-medium text-slate-800">{{ selectedVolunteerProgram?.name ?? '未选择' }}</dd>
+                        </div>
                         <div class="flex items-center justify-between gap-3">
                             <dt class="text-slate-500">活动名称</dt>
                             <dd class="max-w-[65%] truncate text-right font-medium text-slate-800">{{ form.activity_name || '未填写' }}</dd>
@@ -359,7 +397,14 @@ function submit() {
                         </p>
                     </div>
 
-                    <Button type="submit" block size="lg" class="mt-4" :loading="form.processing" :disabled="!currentSemester || !form.category_id">
+                    <Button
+                        type="submit"
+                        block
+                        size="lg"
+                        class="mt-4"
+                        :loading="form.processing"
+                        :disabled="!currentSemester || !form.category_id || (isVolunteerSelected && !form.volunteer_program_id)"
+                    >
                         提交申请
                     </Button>
                 </Card>

@@ -19,6 +19,7 @@ use App\Http\Controllers\SemesterController;
 use App\Http\Controllers\SettingController;
 use App\Http\Controllers\StatisticsController;
 use App\Http\Controllers\UserController;
+use App\Http\Controllers\VolunteerProgramController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('guest')->group(function () {
@@ -183,6 +184,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/categories', [CategoryController::class, 'store'])->name('categories.store');
         Route::put('/categories/{category}', [CategoryController::class, 'update'])->name('categories.update');
         Route::delete('/categories/{category}', [CategoryController::class, 'destroy'])->name('categories.destroy');
+
+        Route::post('/categories/volunteer-programs', [VolunteerProgramController::class, 'store'])->name('volunteer-programs.store');
+        Route::put('/categories/volunteer-programs/{volunteerProgram}', [VolunteerProgramController::class, 'update'])->name('volunteer-programs.update');
+        Route::delete('/categories/volunteer-programs/{volunteerProgram}', [VolunteerProgramController::class, 'destroy'])->name('volunteer-programs.destroy');
 
         Route::get('/semesters', [SemesterController::class, 'index'])->name('semesters.index');
         Route::post('/semesters', [SemesterController::class, 'store'])->name('semesters.store');

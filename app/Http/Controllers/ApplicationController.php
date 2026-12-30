@@ -9,6 +9,7 @@ use App\Models\ScoreApplicationEvidence;
 use App\Models\ScoreCategory;
 use App\Models\Semester;
 use App\Models\User;
+use App\Models\VolunteerProgram;
 use App\Services\ExportService;
 use App\Services\ScoreService;
 use App\Support\AccessScope;
@@ -97,7 +98,7 @@ class ApplicationController extends Controller
             'currentSemester' => $semester?->only(['id', 'name', 'academic_year', 'term']),
             'selectedActivity' => $request->integer('activity') ?: null,
             'selectedCategory' => $request->integer('category') ?: null,
-            'volunteer' => VolunteerRule::progress($user->id, $semester?->id ?? 0),
+            'volunteer' => VolunteerRule::overview($user->id, $semester?->id ?? 0),
         ]);
     }
 
@@ -220,11 +221,25 @@ class ApplicationController extends Controller
         }
 
         $isVolunteer = $category->isVolunteer();
+        $volunteerProgram = null;
 
         if ($isVolunteer) {
-            if (VolunteerRule::limitReached($request->user()->id, $semester->id)) {
+            $programId = $request->integer('volunteer_program_id') ?: null;
+            $volunteerProgram = $programId
+                ? VolunteerProgram::query()->whereKey($programId)->where('is_active', true)->first()
+                : null;
+
+            if (! $volunteerProgram) {
                 throw ValidationException::withMessages([
-                    'category_id' => '本学期志愿服务已通过 4 次，已达上限，无法继续申请。',
+                    'volunteer_program_id' => $programId
+                        ? '所选志愿服务项目不可用，请刷新页面后重试。'
+                        : '请选择志愿服务项目。',
+                ]);
+            }
+
+            if (VolunteerRule::limitReached($request->user()->id, $semester->id, $volunteerProgram)) {
+                throw ValidationException::withMessages([
+                    'volunteer_program_id' => "本学期「{$volunteerProgram->name}」已通过 {$volunteerProgram->required_count} 次，已达上限，无法继续申请。",
                 ]);
             }
 
@@ -251,6 +266,7 @@ class ApplicationController extends Controller
 
         if ($isVolunteer) {
             $data['score'] = 0;
+            $data['volunteer_program_id'] = $volunteerProgram->id;
         }
 
         if (! $activity && $category->max_score && $data['score'] > $category->max_score) {
@@ -272,13 +288,13 @@ class ApplicationController extends Controller
         $first = $stored[0];
 
         try {
-            $application = DB::transaction(function () use ($request, $activity, $category, $isVolunteer, $semester, $data, $stored, $first) {
+            $application = DB::transaction(function () use ($request, $activity, $category, $isVolunteer, $semester, $data, $stored, $first, $volunteerProgram) {
                 if ($isVolunteer) {
                     User::query()->whereKey($request->user()->id)->lockForUpdate()->first();
 
-                    if (VolunteerRule::limitReached($request->user()->id, $semester->id)) {
+                    if (VolunteerRule::limitReached($request->user()->id, $semester->id, $volunteerProgram)) {
                         throw ValidationException::withMessages([
-                            'category_id' => '本学期志愿服务已通过 4 次，已达上限，无法继续申请。',
+                            'volunteer_program_id' => "本学期「{$volunteerProgram->name}」已通过 {$volunteerProgram->required_count} 次，已达上限，无法继续申请。",
                         ]);
                     }
                 }
@@ -286,6 +302,7 @@ class ApplicationController extends Controller
                 $application = ScoreApplication::create([
                     'user_id' => $request->user()->id,
                     'category_id' => $category->id,
+                    'volunteer_program_id' => $data['volunteer_program_id'] ?? null,
                     'activity_id' => $activity?->id,
                     'semester_id' => $semester->id,
                     'activity_name' => $data['activity_name'],

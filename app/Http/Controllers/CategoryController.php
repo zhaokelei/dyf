@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ScoreCategory;
+use App\Models\VolunteerProgram;
 use App\Services\ScoreService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,6 +22,11 @@ class CategoryController extends Controller
         return Inertia::render('Categories/Index', [
             'categories' => ScoreCategory::query()
                 ->withCount(['applications', 'records'])
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get(),
+            'volunteerPrograms' => VolunteerProgram::query()
+                ->withCount(['applications', 'bonusRecords'])
                 ->orderBy('sort_order')
                 ->orderBy('id')
                 ->get(),

@@ -1387,6 +1387,7 @@ function handle_install(array $state): void
             'score_applications',
             'score_application_evidences',
             'activities',
+            'volunteer_programs',
             'score_records',
             'group_applications',
             'group_application_members',

@@ -33,6 +33,7 @@ const props = defineProps({
     manual: { type: Object, required: true },
     semesters: { type: Array, default: () => [] },
     categories: { type: Array, default: () => [] },
+    volunteerPrograms: { type: Array, default: () => [] },
     classes: { type: Array, default: () => [] },
     activities: { type: Array, default: () => [] },
     counts: { type: Object, required: true },
@@ -60,12 +61,14 @@ const reviewForm = useForm({
     review_comment: '',
     category_id: '',
     activity_name: '',
+    volunteer_program_id: '',
 });
 const editForm = useForm({
     final_score: '',
     review_comment: '',
     category_id: '',
     activity_name: '',
+    volunteer_program_id: '',
 });
 const bulkOpen = ref(false);
 const bulkAction = ref('approve');
@@ -115,6 +118,20 @@ const editSelectedCategory = computed(
 );
 const reviewIsVolunteer = computed(() => reviewSelectedCategory.value?.code === 'volunteer');
 const editIsVolunteer = computed(() => editSelectedCategory.value?.code === 'volunteer');
+const editWasVolunteer = computed(() => reviewTarget.value?.category?.code === 'volunteer');
+const reviewSelectedProgram = computed(
+    () => props.volunteerPrograms.find((item) => String(item.id) === String(reviewForm.volunteer_program_id)) ?? null,
+);
+const reviewTargetProgram = computed(() => reviewTarget.value?.volunteer_program ?? null);
+
+watch(
+    () => reviewForm.category_id,
+    () => {
+        if (!reviewIsVolunteer.value) {
+            reviewForm.volunteer_program_id = '';
+        }
+    },
+);
 const canReviewPersonal = computed(
     () => !!permissions.value.can_review || !!permissions.value.is_class_officer,
 );
@@ -233,11 +250,13 @@ function openReview(item) {
     reviewForm.review_comment = '';
     reviewForm.category_id = item.category_id ?? item.category?.id ?? '';
     reviewForm.activity_name = item.activity_name ?? '';
+    reviewForm.volunteer_program_id = item.volunteer_program_id ?? '';
     reviewForm.clearErrors();
     editForm.final_score = item.category?.code === 'volunteer' ? 0 : (item.final_score ?? item.score);
     editForm.review_comment = item.review_comment ?? '';
     editForm.category_id = item.category_id ?? item.category?.id ?? '';
     editForm.activity_name = item.activity_name ?? '';
+    editForm.volunteer_program_id = item.volunteer_program_id ?? '';
     editForm.clearErrors();
 }
 
@@ -996,7 +1015,11 @@ function submitBulk() {
                         <span class="text-xs text-slate-400">{{ reviewTarget.semester?.name }}</span>
                     </div>
                     <p class="mt-1 text-xs text-slate-400">
-                        类别：{{ reviewTarget.category?.name }} · 活动日期：{{ formatDate(reviewTarget.applied_on) }}
+                        类别：{{ reviewTarget.category?.name }}
+                        <template v-if="reviewTargetProgram">
+                            · 志愿服务项目：{{ reviewTargetProgram.name }}（完成 {{ reviewTargetProgram.required_count }} 次加 {{ reviewTargetProgram.bonus_score }} 分）
+                        </template>
+                        · 活动日期：{{ formatDate(reviewTarget.applied_on) }}
                     </p>
                     <p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-600">{{ reviewTarget.description }}</p>
                     <div class="mt-3 grid grid-cols-1 gap-2 rounded-xl bg-white px-3 py-3 text-xs text-slate-500 sm:grid-cols-2">
@@ -1034,12 +1057,25 @@ function submitBulk() {
                                 <input v-model="reviewForm.activity_name" type="text" maxlength="200" class="input" placeholder="活动名称" />
                             </Field>
                         </div>
-                        <Field v-if="!reviewIsVolunteer" label="核定分值" :error="reviewForm.errors.final_score" required hint="可与学生申请分值不同，支持 0.5 分">
+                        <template v-if="reviewIsVolunteer">
+                            <Field label="志愿服务项目" :error="reviewForm.errors.volunteer_program_id" required hint="该申请对应的志愿服务项目，可按需调整">
+                                <select v-model="reviewForm.volunteer_program_id" class="input">
+                                    <option value="">请选择志愿服务项目</option>
+                                    <option v-for="program in volunteerPrograms" :key="program.id" :value="program.id">
+                                        {{ program.name }}（完成 {{ program.required_count }} 次加 {{ program.bonus_score }} 分）
+                                    </option>
+                                </select>
+                            </Field>
+                            <div class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-700">
+                                <template v-if="reviewSelectedProgram">
+                                    本次通过计 0 分。「{{ reviewSelectedProgram.name }}」需本学期完成 {{ reviewSelectedProgram.required_count }} 次，完成后系统自动加 {{ reviewSelectedProgram.bonus_score }} 分；达到该次数后不可再通过该项目的申请。
+                                </template>
+                                <template v-else>请选择该申请对应的志愿服务项目；本次通过计 0 分，完成项目设定次数后系统自动加分。</template>
+                            </div>
+                        </template>
+                        <Field v-else label="核定分值" :error="reviewForm.errors.final_score" required hint="可与学生申请分值不同，支持 0.5 分">
                             <input v-model="reviewForm.final_score" type="number" min="0.5" step="0.5" inputmode="decimal" class="input" />
                         </Field>
-                        <div v-else class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-700">
-                            志愿服务申请本次计 0 分。本学期累计通过 4 次后，系统将自动为该学生加 6 分；达到 4 次上限后不可再通过新的志愿服务申请。
-                        </div>
                         <Field label="审核意见" :error="reviewForm.errors.review_comment" hint="可选，驳回原因可以留空">
                             <textarea v-model="reviewForm.review_comment" rows="3" class="input resize-none" placeholder="填写审核说明或驳回原因（可留空）" />
                         </Field>
@@ -1070,9 +1106,14 @@ function submitBulk() {
                         </p>
                         <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <Field label="活动类别" :error="editForm.errors.category_id" required hint="如校级改院级">
-                                <select v-model="editForm.category_id" class="input">
+                                <select v-model="editForm.category_id" class="input" :disabled="editWasVolunteer">
                                     <option value="">请选择类别</option>
-                                    <option v-for="category in categories" :key="category.id" :value="category.id">
+                                    <option
+                                        v-for="category in categories"
+                                        :key="category.id"
+                                        :value="category.id"
+                                        :disabled="category.code === 'volunteer' && !editWasVolunteer"
+                                    >
                                         {{ category.name }}
                                     </option>
                                 </select>
@@ -1087,7 +1128,11 @@ function submitBulk() {
                             </Field>
                         </div>
                         <div v-else class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700">
-                            志愿服务申请按规则计 0 分，仅可修改活动信息与审核意见。
+                            <template v-if="reviewTargetProgram">
+                                志愿服务申请按项目规则计 0 分：项目「{{ reviewTargetProgram.name }}」需完成 {{ reviewTargetProgram.required_count }} 次，完成后自动加 {{ reviewTargetProgram.bonus_score }} 分。仅可修改活动名称与审核意见。
+                            </template>
+                            <template v-else>志愿服务申请按项目规则计 0 分，仅可修改活动名称与审核意见。</template>
+                            已通过的志愿服务申请不能更换项目或改为其他类别，如需调整请先取消通过。
                         </div>
                         <Field class="mt-3" label="审核意见" :error="editForm.errors.review_comment" hint="可选">
                             <textarea v-model="editForm.review_comment" rows="2" maxlength="1000" class="input resize-none" placeholder="填写修改说明（可留空）" />
